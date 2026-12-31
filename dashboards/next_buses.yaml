@@ -28,9 +28,13 @@ cards:
       {%- set type = state_attr(eta, 'bus_type') or 'Type not known' %}
       {%- set end = state_attr(eta, 'destination') %}
       {%- set speed = state_attr(eta, 'estimated_speed_kmh') %}
+      {%- set plate = state_attr(eta, 'plate') %}
 
       <font color="{{ colours[type] }}">⬤</font> **{{ state_attr(eta, 'route') }}**{{ ' to ' ~ end if end }}: **{{ states(eta) }} min**
       {{ type }}, estimated speed {{ 'not known yet' if speed is none else speed ~ ' km/h' }}
+      {%- if plate %}
+      Number plate {{ plate }}
+      {%- endif %}
 
       {%- else %}
 

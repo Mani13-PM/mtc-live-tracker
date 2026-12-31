@@ -66,7 +66,7 @@ Speeds are **estimates**. MTC does not send them, so `estimated_speed_kmh` is th
 
 ## See your buses on a dashboard
 
-This card shows a map, your next buses with their estimated speeds, and what each colour means. It finds your stops by itself.
+This card shows a map, your next buses with their estimated speeds and number plates, and what each colour means. It finds your stops by itself.
 
 1. Go to **Settings** > **Dashboards**, select **Add dashboard** > **New dashboard from scratch**, and give it a name. The **Map** choice there cannot hold this card.
 2. Open the dashboard and select the pencil in the upper-right corner.
