@@ -147,6 +147,7 @@ class FakeReclaim(FakeSession):
         super().__init__()
         self.stops: dict[str, Any] = {"places": []}
         self.searches: dict[str, dict[str, Any]] = {}
+        self.stops_nearby: list[dict[str, Any]] = []
         self.departures = departures_reply([])
         self.fleet = [
             bus for n in range(10) for bus in position_reply(f"T000{n}")["buses"]
@@ -165,6 +166,8 @@ class FakeReclaim(FakeSession):
         if page in self.failing:
             raise ClientConnectionError
         if page == "stops":
+            if "lat" in options["params"]:
+                return FakeResponse({"stops": self.stops_nearby})
             name = options["params"].get("q")
             return FakeResponse(self.searches.get(name, self.stops))
         if page == "departures":

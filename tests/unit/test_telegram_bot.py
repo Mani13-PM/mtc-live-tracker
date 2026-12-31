@@ -119,13 +119,18 @@ class Rider:
         """Send a command and return the reply."""
         length = len(words.split()[0])
         command = {"type": "bot_command", "offset": 0, "length": length}
-        return await self._update(
+        return await self.update(
             message={**MESSAGE, "from": USER, "text": words, "entities": [command]}
         )
 
+    async def share(self, lat: float, lon: float) -> dict[str, Any]:
+        """Share a location and return the reply."""
+        place = {"latitude": lat, "longitude": lon}
+        return await self.update(message={**MESSAGE, "from": USER, "location": place})
+
     async def press(self, data: str) -> dict[str, Any]:
         """Press a button and return the changed message."""
-        return await self._update(
+        return await self.update(
             callback_query={
                 "id": "1",
                 "from": USER,
@@ -135,7 +140,8 @@ class Rider:
             }
         )
 
-    async def _update(self, **content: Any) -> dict[str, Any]:
+    async def update(self, **content: Any) -> dict[str, Any]:
+        """Give the bot something from Telegram and return its last message."""
         await self.app.process_update(
             Update.de_json({"update_id": 1, **content}, self.app.bot)
         )
@@ -336,6 +342,79 @@ async def test_bus_explains_problems(rider: Rider) -> None:
     rider.now += timedelta(minutes=3)
     rider.reclaim.failing = {"vehicle_positions.json"}
     assert (await rider.press("bus:42"))["text"] == text.FAILED
+
+
+async def test_nearby_shows_stops_and_buses(rider: Rider) -> None:
+    """Both sides of the road are one stop, and Reclaim gets a rounded place."""
+    asked = await rider.send("/nearby")
+    assert asked["text"] == text.SHARE
+    assert asked["reply_markup"]["keyboard"][0][0]["request_location"]
+
+    side = {"name": "Broadway", "lat": 13.0879, "lon": 80.2838}
+    rider.reclaim.stops_nearby = [
+        {**side, "id": "FAR", "name": "Mannady", "lat": 13.0929},
+        {**side, "id": "SM3"},
+        {**side, "id": "S00426", "lat": 13.0881},
+    ]
+    rider.reclaim.fleet = [
+        *position_reply("T0001", lat=13.0915, lon=80.2838)["buses"],
+        *position_reply("T0002", lat=13.0880, lon=80.2838, plate=None)["buses"],
+        *position_reply("OLD", lat=13.0880, lon=80.2838, fix_age_s=700)["buses"],
+        *position_reply("AWAY", lat=13.1, lon=80.2)["buses"],
+    ]
+    rider.reclaim.routes = {"100": [PERIYAR_NAGAR]}
+    rider.reclaim.departures = departures_reply([live_bus(stop_id="S00426")])
+
+    reply = await rider.share(13.08786, 80.28382)
+
+    assert reply["text"].split("\n\n")[1] == (
+        "• <b>42</b> to Periyar Nagar B.T., 20 m away, 2 min ago\n"
+        "• <b>42</b> to Periyar Nagar B.T., 410 m away, 2 min ago, TN00XX0001"
+    )
+    assert buttons(reply) == [("Broadway, 0 m", "SM3"), ("Mannady, 560 m", "FAR")]
+    sent = rider.reclaim.requests[0][1]["params"]
+    assert (sent["lat"], sent["lon"]) == ("13.088", "80.284")
+    assert "<b>8 min</b>" in (await rider.press("SM3"))["text"]
+
+
+async def test_nearby_does_not_narrow_a_stop(rider: Rider) -> None:
+    """Refresh still covers both sides of the road after a search nearby."""
+    rider.reclaim.departures = departures_reply([live_bus(stop_id="S00426")])
+    await rider.send("/stop Broadway")
+    stop = {"id": "SM3", "name": "Broadway", "lat": 13.0879, "lon": 80.2838}
+    rider.reclaim.stops_nearby = [stop]
+    await rider.share(13.0879, 80.2838)
+    rider.now += timedelta(minutes=1)
+
+    assert "<b>42</b>" in (await rider.press("SM3"))["text"]
+
+
+async def test_nearby_explains_problems(rider: Rider) -> None:
+    """Being far away, or an outage, gives a message."""
+    assert (await rider.share(12.97, 77.59))["text"] == text.NO_STOPS_NEAR
+    stop = {"id": "SM3", "name": "Broadway", "lat": 13.0879, "lon": 80.2838}
+    rider.reclaim.stops_nearby = [stop]
+    rider.reclaim.fleet = []
+    reply = await rider.share(13.0879, 80.2838)
+    assert "No live buses close to you." in reply["text"]
+    rider.now += timedelta(minutes=6)
+    assert (await rider.share(13.0879, 80.2838))["text"] == text.DOWN
+    rider.reclaim.failing = {"stops"}
+    assert (await rider.share(13.0879, 80.2838))["text"] == text.FAILED
+
+
+async def test_nearby_is_only_for_direct_chats(rider: Rider) -> None:
+    """Nobody has to show a group where they are."""
+    group = {"id": -7, "type": "group", "title": "Riders"}
+    command = {"type": "bot_command", "offset": 0, "length": 7}
+    message = {**MESSAGE, "chat": group, "from": USER}
+
+    reply = await rider.update(
+        message={**message, "text": "/nearby", "entities": [command]}
+    )
+    assert reply["text"] == text.SHARE_PRIVATELY
+    await rider.update(message={**message, "location": {"latitude": 1, "longitude": 1}})
+    assert len(rider.telegram.sent) == 1
 
 
 async def test_people_at_one_stop_share_an_answer(rider: Rider) -> None:

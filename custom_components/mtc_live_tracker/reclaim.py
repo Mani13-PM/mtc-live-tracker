@@ -7,7 +7,7 @@ import asyncio
 import json
 import math
 from collections.abc import Callable, Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any, Protocol
 
@@ -28,6 +28,8 @@ SAME_STOP_METRES = 300
 METRES_PER_DEGREE = 111_320
 TIMETABLE_MINUTES = 180
 MAX_RESULTS = 100
+# About 100 metres, so that Reclaim does not learn exactly where someone is.
+SHARED_DECIMALS = 3
 
 
 class ReclaimError(Exception):
@@ -192,6 +194,19 @@ class ReclaimClient:
         data = await self._get(f"{API_URL}/stops", {"system": "mtc", "q": name})
         return _parse(_stops, data)
 
+    async def stops_near(self, place: Place) -> list[Stop]:
+        """Find the stops within walking distance, the closest first."""
+        data = await self._get(
+            f"{API_URL}/stops",
+            {
+                "system": "mtc",
+                "lat": str(round(place.latitude, SHARED_DECIMALS)),
+                "lon": str(round(place.longitude, SHARED_DECIMALS)),
+            },
+        )
+        stops = _parse(_stops_near, data)
+        return sorted(stops, key=lambda stop: metres_between(place, stop))
+
     async def departures(self, stop: Stop, routes: Collection[str] = ()) -> Departures:
         """Return a stop's live and scheduled departures, on some routes or on all."""
         params = {
@@ -328,6 +343,27 @@ def _stops(data: Mapping[str, Any]) -> list[Stop]:
         for place in data["places"]
         if place["stop_ids"]
     ]
+
+
+def _stops_near(data: Mapping[str, Any]) -> list[Stop]:
+    # This reply lists each side of the road separately, so join them.
+    stops: list[Stop] = []
+    for row in data["stops"]:
+        found = Stop(
+            name=row["name"],
+            stop_ids=(row["id"],),
+            latitude=row["lat"],
+            longitude=row["lon"],
+        )
+        for index, stop in enumerate(stops):
+            if stop.name == found.name and metres_between(stop, found) <= (
+                SAME_STOP_METRES
+            ):
+                stops[index] = replace(stop, stop_ids=stop.stop_ids + found.stop_ids)
+                break
+        else:
+            stops.append(found)
+    return stops
 
 
 def _departures(

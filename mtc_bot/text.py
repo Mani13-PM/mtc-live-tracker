@@ -8,7 +8,12 @@ from html import escape
 from custom_components.mtc_live_tracker.board import STALE_AFTER, Board, NextBus
 from custom_components.mtc_live_tracker.const import ATTRIBUTION
 from custom_components.mtc_live_tracker.finder import RouteBus
-from custom_components.mtc_live_tracker.reclaim import INDIA, Stop
+from custom_components.mtc_live_tracker.reclaim import (
+    INDIA,
+    Place,
+    Stop,
+    metres_between,
+)
 from custom_components.mtc_live_tracker.speed import SpeedEstimator
 
 DIRECTIONS_SHOWN = 8
@@ -19,10 +24,18 @@ HELP = (
     "All buses at a stop:\n/stop Velachery\n\n"
     "Only buses that go where you are going:\n/go Adyar B.T. to Velachery\n\n"
     "Where the buses on a route are:\n/bus 91R\n\n"
+    "Stops and buses around you:\n/nearby\n\n"
     "This bot is unofficial. It is not affiliated with MTC or Reclaim."
 )
 NO_NAME = "Which stop? Send its name too, such as:\n/stop Velachery"
 NO_TRIP = "From where to where? Send both, such as:\n/go Adyar B.T. to Velachery"
+SHARE = (
+    "Press the button below to share where you are.\n\n"
+    "I don't save your location. To find stops, I send Reclaim only your "
+    "position to the nearest 100 metres or so."
+)
+SHARE_PRIVATELY = "Locations are private, so please send me /nearby in a direct chat."
+NO_STOPS_NEAR = "I found no MTC stops within walking distance of you."
 NO_ROUTE = "Which route? Send its number too, such as:\n/bus 91R"
 NO_MATCH = "No MTC stop matches that name. Try another spelling."
 CHOOSE = "Which stop do you mean?"
@@ -87,14 +100,50 @@ def route_text(
     return "\n\n".join([*parts, _footer(now)])
 
 
+def nearby_text(place: Place, buses: Sequence[RouteBus], now: datetime) -> str:
+    """Return the buses around a place, to go above buttons for its stops."""
+    lines = [
+        f"• <b>{escape(bus.number)}</b> to {escape(bus.end.name)}, "
+        + ", ".join(
+            filter(
+                None,
+                [
+                    f"{distance_text(place, bus.position)} away",
+                    _age_text(bus, now),
+                    escape(bus.position.plate or ""),
+                ],
+            )
+        )
+        for bus in buses
+    ]
+    return "\n\n".join(
+        [
+            "<b>Buses around you</b>",
+            "\n".join(lines) or "No live buses close to you.",
+            "Press a stop below to see its next buses.",
+            _footer(now),
+        ]
+    )
+
+
+def distance_text(start: Place, end: Place) -> str:
+    """Return a distance, rounded because GPS is not exact."""
+    return f"{round(metres_between(start, end), -1):.0f} m"
+
+
+def _age_text(bus: RouteBus, now: datetime) -> str:
+    """Return how old a position is."""
+    seconds = (now - bus.position.fixed_at).total_seconds()
+    return f"{max(round(seconds / 60), 0)} min ago"
+
+
 def _position_text(bus: RouteBus, speeds: SpeedEstimator, now: datetime) -> str:
     """Return one line about where a bus is."""
     position = bus.position
-    minutes = max(round((now - position.fixed_at).total_seconds() / 60), 0)
     speed = speeds.speed_of(position.fleet_number)
     details = [
         f"Near {escape(bus.near.name)}",
-        f"{minutes} min ago",
+        _age_text(bus, now),
         None if speed is None else f"estimated speed {speed} km/h",
         escape(position.plate) if position.plate else None,
     ]

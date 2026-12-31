@@ -11,6 +11,7 @@ from .board import NextBus
 from .reclaim import (
     BusPosition,
     LiveBus,
+    Place,
     ReclaimClient,
     ReclaimError,
     Route,
@@ -27,6 +28,7 @@ from .speed import SpeedEstimator
 class RouteBus:
     """A live bus somewhere along its route."""
 
+    number: str
     position: BusPosition
     near: RouteStop
     stops_left: int
@@ -37,24 +39,38 @@ def buses_on_route(
     number: str, routes: RouteList, fleet: Mapping[str, BusPosition]
 ) -> list[RouteBus]:
     """Return the live buses with a route number, the closest to its end first."""
-    found = []
-    for position in fleet.values():
-        journey = journey_of(position.trip_id or "")
-        if routes.numbers.get(journey) != number:
-            continue
-        stops = routes.stops[journey]
-        nearest = min(
-            range(len(stops)), key=lambda n: metres_between(position, stops[n])
-        )
-        found.append(
-            RouteBus(
-                position=position,
-                near=stops[nearest],
-                stops_left=len(stops) - 1 - nearest,
-                end=stops[-1],
-            )
-        )
+    found = [
+        _route_bus(position, journey, routes)
+        for position in fleet.values()
+        if routes.numbers.get(journey := journey_of(position.trip_id or "")) == number
+    ]
     return sorted(found, key=lambda bus: bus.stops_left)
+
+
+def buses_near(
+    place: Place, metres: float, routes: RouteList, fleet: Mapping[str, BusPosition]
+) -> list[RouteBus]:
+    """Return the live buses around a place, the closest first."""
+    found = [
+        _route_bus(position, journey, routes)
+        for position in fleet.values()
+        if metres_between(place, position) <= metres
+        and (journey := journey_of(position.trip_id or "")) in routes.stops
+    ]
+    return sorted(found, key=lambda bus: metres_between(place, bus.position))
+
+
+def _route_bus(position: BusPosition, journey: str, routes: RouteList) -> RouteBus:
+    """Work out how far along its route a bus is."""
+    stops = routes.stops[journey]
+    nearest = min(range(len(stops)), key=lambda n: metres_between(position, stops[n]))
+    return RouteBus(
+        number=routes.numbers[journey],
+        position=position,
+        near=stops[nearest],
+        stops_left=len(stops) - 1 - nearest,
+        end=stops[-1],
+    )
 
 
 class BusFinder:
