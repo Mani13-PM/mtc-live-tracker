@@ -4,13 +4,7 @@ This bot shows live MTC buses in Telegram. It does not need Home Assistant.
 
 > **This is an early test.** It has only been tried with a simulated Telegram, so expect rough edges. Please don't share your bot widely yet.
 
-| Command | What it shows |
-|---|---|
-| `/stop Velachery` | The next live buses at a stop |
-| `/go Adyar B.T. to Velachery` | Only the buses from the stop where you get on (first) to where you are going (second) |
-| `/go Velachery` | The same, from the stops around you. It asks for your location first. |
-| `/bus 91R` | Where the live buses on a route are |
-| `/nearby` | Stops and live buses around you |
+This page is about running it. To see what it can do, with real answers, read [Telegram bot commands](../docs/telegram-bot.md).
 
 ## Before you start
 

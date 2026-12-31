@@ -5,6 +5,7 @@ from datetime import timedelta
 from pathlib import Path
 from urllib.parse import unquote
 
+import pytest
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
@@ -17,7 +18,10 @@ from pytest_homeassistant_custom_component.common import (
 
 from tests.fakes import FakeReclaim, departures_reply, live_bus
 
-GUIDE = Path("README.md").read_text(encoding="utf-8")
+README, ALERTS, ENTITIES = (
+    Path(name).read_text(encoding="utf-8")
+    for name in ("README.md", "docs/alerts.md", "docs/entities.md")
+)
 
 
 async def test_example_automations(
@@ -27,7 +31,7 @@ async def test_example_automations(
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """A late bus and an outage each send the message in the guide."""
-    examples = re.findall(r"```yaml\n(.*?)```", GUIDE, re.DOTALL)
+    examples = re.findall(r"```yaml\n(.*?)```", ALERTS, re.DOTALL)
     config = [
         yaml_util.parse_yaml(e.replace("velachery", "broadway")) for e in examples
     ]
@@ -55,8 +59,39 @@ async def test_example_automations(
     ]
 
 
-def test_alert_button_points_to_the_alert() -> None:
+async def test_entities_guide_lists_every_attribute(
+    hass: HomeAssistant, reclaim: FakeReclaim, entry: MockConfigEntry
+) -> None:
+    """The two tables have exactly the attributes that entities have."""
+    reclaim.departures = departures_reply([live_bus()])
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    both, _, only_eta = (
+        ENTITIES.partition("### On both")[2]
+        .partition("## Colours")[0]
+        .partition("### Only on the ETA")
+    )
+    shared = set(re.findall(r"^\| `(\w+)`", both, re.M))
+    listed = shared | set(re.findall(r"^\| `(\w+)`", only_eta, re.M))
+
+    eta = hass.states.get("sensor.broadway_next_bus_1_eta")
+    location = hass.states.get("device_tracker.broadway_next_bus_1_location")
+    assert eta is not None
+    assert location is not None
+    assert listed <= set(eta.attributes)
+    assert shared == listed & set(location.attributes)
+    added = set(eta.attributes) - listed
+    assert added == {
+        "attribution",
+        "device_class",
+        "friendly_name",
+        "unit_of_measurement",
+    }
+
+
+@pytest.mark.parametrize("guide", [README, ALERTS])
+def test_alert_button_points_to_the_alert(guide: str) -> None:
     """The import button opens a file that exists here."""
-    links = re.findall(r"blueprint_url=([^)]+)\)", GUIDE)
+    links = re.findall(r"blueprint_url=([^)]+)\)", guide)
     (path,) = [unquote(link).partition("/blob/main/")[2] for link in links]
     assert Path(path).is_file()

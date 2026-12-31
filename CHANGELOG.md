@@ -15,5 +15,7 @@
 - Route numbers on map markers, in the colour of the bus type
 - Estimated speed of each bus, averaged between its last two GPS reports
 - An early Telegram bot that works without Home Assistant, with `/stop`, `/go`, `/bus` and `/nearby` commands
+- `/go` with only where you are going, which starts from the stops around you
+- Guides with pictures and real example answers
 - A ready-made dashboard card with a map, estimated speeds, number plates and a colour legend
 - Buses at stops such as Guindy B.T., where another stop is close by, are no longer missing
