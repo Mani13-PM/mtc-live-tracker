@@ -2,9 +2,11 @@
 
 from typing import Any
 
+import pytest
 from homeassistant.config_entries import SOURCE_USER, ConfigFlowResult
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import device_registry as dr
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.mtc_live_tracker.const import DOMAIN
@@ -237,6 +239,35 @@ async def test_settings_can_be_changed_later(
     first = hass.states.get("sensor.broadway_next_bus_1_eta")
     assert first is not None
     assert first.attributes["fleet_number"] == "T0002"
+
+
+@pytest.mark.parametrize(
+    ("name", "new_name"),
+    [("Broadway to Guindy", "Broadway"), ("My way home", "My way home")],
+)
+async def test_name_follows_the_settings_unless_the_user_chose_it(
+    hass: HomeAssistant,
+    reclaim: FakeReclaim,
+    entry: MockConfigEntry,
+    name: str,
+    new_name: str,
+) -> None:
+    """A stop must not say "to Guindy" once it shows every bus."""
+    hass.config_entries.async_update_entry(
+        entry, title=name, options={**entry.options, "destinations": ["Guindy"]}
+    )
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    form = await hass.config_entries.options.async_init(entry.entry_id)
+    await hass.config_entries.options.async_configure(
+        form["flow_id"], {"scan_interval": 60}
+    )
+    await hass.async_block_till_done()
+
+    assert entry.title == new_name
+    (device,) = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    assert device.name == new_name
 
 
 async def test_stop_can_be_replaced_and_keeps_its_entities(

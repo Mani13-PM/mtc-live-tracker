@@ -1,5 +1,6 @@
 """Screens for adding a stop and changing its settings."""
 
+from collections.abc import Mapping
 from typing import Any
 
 import probatio
@@ -138,9 +139,7 @@ class MtcConfigFlow(ConfigFlow, domain=DOMAIN):
             CONF_LATITUDE: stop.latitude,
             CONF_LONGITUDE: stop.longitude,
         }
-        title = " ".join([stop.name, *options[CONF_ROUTES]])
-        if options[CONF_DESTINATIONS]:
-            title += f" to {', '.join(options[CONF_DESTINATIONS])}"
+        title = _title(stop.name, options)
         if self.source == SOURCE_RECONFIGURE:
             return self.async_update_reload_and_abort(
                 self._get_reconfigure_entry(), title=title, data=data, options=options
@@ -171,9 +170,14 @@ class MtcOptionsFlow(OptionsFlowWithReload):
             longitude=data[CONF_LONGITUDE],
         )
         if user_input is not None:
-            return self.async_create_entry(
-                data=_clean_settings(user_input, stop.stop_ids)
-            )
+            options = _clean_settings(user_input, stop.stop_ids)
+            entry = self.config_entry
+            # Leave a name alone if the user chose it.
+            if entry.title == _title(stop.name, entry.options):
+                self.hass.config_entries.async_update_entry(
+                    entry, title=_title(stop.name, options)
+                )
+            return self.async_create_entry(data=options)
         # Keep earlier choices on the form even if Reclaim no longer lists them.
         chosen = self.config_entry.options.get(CONF_DESTINATIONS, [])
         destinations = await _destinations_from(self.hass, stop)
@@ -233,6 +237,14 @@ def _settings_schema(
             ),
         }
     )
+
+
+def _title(stop_name: str, options: Mapping[str, Any]) -> str:
+    """Name a stop after its settings, such as "Broadway 42 to Guindy"."""
+    title = " ".join([stop_name, *options[CONF_ROUTES]])
+    if destinations := options.get(CONF_DESTINATIONS):
+        title += f" to {', '.join(destinations)}"
+    return title
 
 
 def _clean_settings(

@@ -9,6 +9,7 @@
 - Settings for routes, stop IDs and refresh interval, which can be changed later
 - Destinations from Reclaim's route list, and no buses that end their trip at the stop
 - A "Going to" setting that shows only buses that stop where you are going
+- Stop names that follow their settings, unless you rename them
 - A ready-made alert for when a bus is close
 - A setup guide
 - Route numbers on map markers, in the colour of the bus type
