@@ -67,7 +67,7 @@ async def add_alert(
     return messages
 
 
-def show(entry: MockConfigEntry, **buses: int) -> None:
+def show(entry: MockConfigEntry, plate: str | None = None, **buses: int) -> None:
     """Set which buses the stop shows, and how many minutes away they are."""
     now = dt_util.utcnow()
     guindy = RouteStop(name=GUINDY[0], latitude=GUINDY[1], longitude=GUINDY[2])
@@ -77,7 +77,7 @@ def show(entry: MockConfigEntry, **buses: int) -> None:
                 NextBus(
                     bus=LiveBus(
                         fleet_number=bus,
-                        plate=None,
+                        plate=plate,
                         route="42",
                         stop_id="SM3",
                         arrives_at=now + timedelta(minutes=minutes),
@@ -208,12 +208,13 @@ async def test_shows_a_notification_by_default(
     calls = async_capture_events(hass, "call_service")
     alert = yaml_util.load_yaml_dict(str(FILE))["blueprint"]["input"]["alert"]
     await add_alert(hass, entry, alert=alert["default"])
-    show(entry, T0001=9)
+    show(entry, plate="TN00XX0001", T0001=9)
 
     await wait(hass, freezer)
 
     (call,) = [c for c in calls if c.data["domain"] == "persistent_notification"]
     assert call.data["service_data"] == {
         "title": "Your bus is close",
-        "message": "Broadway: bus 42 to Guindy in about 9 min.",
+        "message": "Broadway: bus 42 to Guindy in about 9 min. "
+        "Number plate TN00XX0001.",
     }

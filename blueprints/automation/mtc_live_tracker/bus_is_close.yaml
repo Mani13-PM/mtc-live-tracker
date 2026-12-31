@@ -54,7 +54,7 @@ blueprint:
       name: What to do
       description: >-
         Shows a notification in Home Assistant unless you change it. You can use
-        message, stop_name, route, destination, minutes and fleet_number, such as
+        message, stop_name, route, destination, minutes, plate and fleet_number, such as
         "{{ message }}".
       default:
         - action: persistent_notification.create
@@ -107,6 +107,7 @@ actions:
                 {% if minutes <= within %}
                   {% set buses.found = buses.found + [{
                     'fleet_number': state_attr(sensor, 'fleet_number'),
+                    'plate': state_attr(sensor, 'plate'),
                     'route': state_attr(sensor, 'route'),
                     'destination': state_attr(sensor, 'destination'),
                     'stale': state_attr(sensor, 'stale'),
@@ -135,11 +136,13 @@ actions:
                   route: "{{ repeat.item.route }}"
                   destination: "{{ repeat.item.destination or '' }}"
                   fleet_number: "{{ repeat.item.fleet_number }}"
+                  plate: "{{ repeat.item.plate or '' }}"
                   minutes: "{{ repeat.item.minutes }}"
                   message: >-
                     {{ stop_name }}: bus {{ route }}
                     {{- ' to ' ~ destination if destination }}
                     {{ 'in about ' ~ minutes ~ ' min' if minutes else 'is due now' }}.
+                    {{- ' Number plate ' ~ plate ~ '.' if plate }}
                     {{- ' Its GPS position is over 10 minutes old.' if repeat.item.stale }}
               - sequence: !input alert
         - delay:
