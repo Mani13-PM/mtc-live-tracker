@@ -1,0 +1,156 @@
+blueprint:
+  name: MTC bus is close
+  description: >-
+    Tells you once about each live bus that is close to your stop. Arrival times are
+    estimates, and buses report about every 3 minutes, so leave yourself a margin.
+  domain: automation
+  author: Mani13-PM
+  source_url: https://github.com/Mani13-PM/mtc-live-tracker/blob/main/blueprints/automation/mtc_live_tracker/bus_is_close.yaml
+  homeassistant:
+    min_version: 2026.10.0
+  input:
+    stop:
+      name: Stop
+      description: To hear only about some buses, set routes or "Going to" on the stop.
+      selector:
+        device:
+          filter:
+            - integration: mtc_live_tracker
+    minutes:
+      name: How close
+      description: Alert when a bus is this many minutes away, or less.
+      default: 10
+      selector:
+        number:
+          min: 1
+          max: 60
+          unit_of_measurement: min
+    from_time:
+      name: From
+      default: "00:00:00"
+      selector:
+        time:
+    to_time:
+      name: Until
+      description: Use the same time as "From" for the whole day.
+      default: "00:00:00"
+      selector:
+        time:
+    days:
+      name: Days
+      default: [mon, tue, wed, thu, fri, sat, sun]
+      selector:
+        select:
+          multiple: true
+          options:
+            - { value: mon, label: Monday }
+            - { value: tue, label: Tuesday }
+            - { value: wed, label: Wednesday }
+            - { value: thu, label: Thursday }
+            - { value: fri, label: Friday }
+            - { value: sat, label: Saturday }
+            - { value: sun, label: Sunday }
+    alert:
+      name: What to do
+      description: >-
+        Shows a notification in Home Assistant unless you change it. You can use
+        message, stop_name, route, destination, minutes and fleet_number, such as
+        "{{ message }}".
+      default:
+        - action: persistent_notification.create
+          data:
+            title: Your bus is close
+            message: "{{ message }}"
+      selector:
+        action:
+
+# One run watches every bus, so it can remember which ones it has announced.
+mode: single
+max_exceeded: silent
+
+variables:
+  stop: !input stop
+  within: !input minutes
+  stop_name: "{{ device_attr(stop, 'name_by_user') or device_attr(stop, 'name') }}"
+
+triggers:
+  - trigger: time_pattern
+    seconds: /30
+
+conditions:
+  - condition: time
+    after: !input from_time
+    before: !input to_time
+    weekday: !input days
+  # A broken action ends the run. Without this, the others would repeat constantly.
+  - alias: Not started in the last 5 minutes
+    condition: template
+    value_template: >-
+      {% set started = this.attributes.last_triggered %}
+      {{ started is none or now() - started > timedelta(minutes=5) }}
+  - alias: A bus is close
+    condition: template
+    value_template: >-
+      {{ device_entities(stop) | select('match', 'sensor\.') | map('states')
+         | map('int', 999) | select('le', within) | list | count > 0 }}
+
+actions:
+  - variables:
+      announced: {} # Fleet number: when the bus was last seen close.
+  - repeat:
+      sequence:
+        - variables:
+            close: >-
+              {% set buses = namespace(found=[]) %}
+              {% for sensor in device_entities(stop) | select('match', 'sensor\.') %}
+                {% set minutes = states(sensor) | int(999) %}
+                {% if minutes <= within %}
+                  {% set buses.found = buses.found + [{
+                    'fleet_number': state_attr(sensor, 'fleet_number'),
+                    'route': state_attr(sensor, 'route'),
+                    'destination': state_attr(sensor, 'destination'),
+                    'stale': state_attr(sensor, 'stale'),
+                    'minutes': minutes,
+                  }] %}
+                {% endif %}
+              {% endfor %}
+              {{ buses.found | sort(attribute='minutes') }}
+            to_announce: >-
+              {{ close | rejectattr('fleet_number', 'in', announced) | list }}
+            # Remember a bus for a while, as its prediction can drop out and return.
+            announced: >-
+              {% set moment = as_timestamp(now()) %}
+              {% set seen = namespace(buses={}) %}
+              {% for number, last_seen in announced.items() if moment - last_seen < 1800 %}
+                {% set seen.buses = dict(seen.buses, **{number: last_seen}) %}
+              {% endfor %}
+              {% for bus in close %}
+                {% set seen.buses = dict(seen.buses, **{bus.fleet_number: moment}) %}
+              {% endfor %}
+              {{ seen.buses }}
+        - repeat:
+            for_each: "{{ to_announce }}"
+            sequence:
+              - variables:
+                  route: "{{ repeat.item.route }}"
+                  destination: "{{ repeat.item.destination or '' }}"
+                  fleet_number: "{{ repeat.item.fleet_number }}"
+                  minutes: "{{ repeat.item.minutes }}"
+                  message: >-
+                    {{ stop_name }}: bus {{ route }}
+                    {{- ' to ' ~ destination if destination }}
+                    {{ 'in about ' ~ minutes ~ ' min' if minutes else 'is due now' }}.
+                    {{- ' Its GPS position is over 10 minutes old.' if repeat.item.stale }}
+              - sequence: !input alert
+        - delay:
+            seconds: 30
+      until:
+        - condition: or
+          conditions:
+            - "{{ not announced }}"
+            - condition: not
+              conditions:
+                - condition: time
+                  after: !input from_time
+                  before: !input to_time
+                  weekday: !input days
