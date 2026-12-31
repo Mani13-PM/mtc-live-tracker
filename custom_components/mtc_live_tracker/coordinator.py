@@ -1,7 +1,7 @@
 """Refreshes one stop's data for its entities."""
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Awaitable, Mapping
 from contextlib import suppress
 from datetime import timedelta
 
@@ -19,7 +19,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from .board import Board, NextBus
-from .const import CONF_ROUTES, CONF_STOP_IDS, DOMAIN, SLOTS
+from .const import CONF_DESTINATIONS, CONF_ROUTES, CONF_STOP_IDS, DOMAIN, SLOTS
 from .reclaim import (
     BusPosition,
     LiveBus,
@@ -63,6 +63,8 @@ class MtcCoordinator(DataUpdateCoordinator[Board | None]):
             update_interval=timedelta(seconds=entry.options[CONF_SCAN_INTERVAL]),
         )
         self._client = client
+        self._destinations = tuple(entry.options.get(CONF_DESTINATIONS, ()))
+        self._known: Mapping[str, BusPosition] = {}
         self._trip_ends: Mapping[str, TripEnd] = {}
         self._stop = Stop(
             name=entry.data[CONF_NAME],
@@ -98,23 +100,30 @@ class MtcCoordinator(DataUpdateCoordinator[Board | None]):
         )
 
     async def _next_buses(self, live: tuple[LiveBus, ...]) -> tuple[NextBus, ...]:
-        """Fill the slots, leaving out buses that end their trip at this stop."""
-        try:
-            nearby = await self._client.positions_near(self._stop)
-        except ReclaimError:
-            nearby = {}
+        """Fill the slots with the buses the user can take."""
         # If this fails, the last route list is still good.
         with suppress(ReclaimError):
             self._trip_ends = await self._client.trip_ends()
+        positions = await _or_empty(self._client.positions_near(self._stop))
+        has_fleet = False
+        looked_up: dict[str, BusPosition] = {}
         found: list[NextBus] = []
         for bus in live:
-            position = await self._position(bus.fleet_number, nearby)
+            number = bus.fleet_number
+            if number not in positions and not has_fleet:
+                fleet = await _or_empty(self._client.fleet_positions())
+                positions = {**fleet, **positions}
+                has_fleet = True
+            position = positions.get(number) or self._known.get(number)
+            if position:
+                looked_up[number] = position
             end = self._trip_end(position)
-            if end and self._stop.is_end_of(end):
+            if end and not self._is_wanted(end):
                 continue
             found.append(NextBus(bus=bus, position=position, end=end))
             if len(found) == SLOTS:
                 break
+        self._known = looked_up
         return tuple(found)
 
     def _trip_end(self, position: BusPosition | None) -> TripEnd | None:
@@ -123,21 +132,18 @@ class MtcCoordinator(DataUpdateCoordinator[Board | None]):
             return None
         return self._trip_ends.get(journey_of(position.trip_id))
 
-    async def _position(
-        self, fleet_number: str, nearby: Mapping[str, BusPosition]
-    ) -> BusPosition | None:
-        """Return a bus's position, or its last known one if Reclaim fails."""
-        if fleet_number in nearby:
-            return nearby[fleet_number]
-        try:
-            return await self._client.bus_position(fleet_number)
-        except ReclaimError:
-            known = self.data.next_buses if self.data else ()
-            return next(
-                (
-                    item.position
-                    for item in known
-                    if item.bus.fleet_number == fleet_number
-                ),
-                None,
-            )
+    def _is_wanted(self, end: TripEnd) -> bool:
+        """Leave out buses that finish here or go somewhere the user did not choose."""
+        if self._stop.is_end_of(end):
+            return False
+        return not self._destinations or end.name in self._destinations
+
+
+async def _or_empty(
+    request: Awaitable[Mapping[str, BusPosition]],
+) -> Mapping[str, BusPosition]:
+    """Return positions, or none if Reclaim fails, so that ETAs still show."""
+    try:
+        return await request
+    except ReclaimError:
+        return {}

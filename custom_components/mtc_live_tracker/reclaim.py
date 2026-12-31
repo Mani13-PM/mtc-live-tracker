@@ -18,6 +18,7 @@ from .limiter import RequestLimiter
 
 API_URL = "https://api.reclaim.city/transit/v1"
 MAPS_URL = "https://maps.reclaim.city/mapsv2"
+ROUTE_LIST_URL = f"{MAPS_URL}/data/route_stops.json"
 INDIA = timezone(timedelta(hours=5, minutes=30))
 TIMEOUT = ClientTimeout(total=15)
 SHARED_FOR = timedelta(minutes=2)
@@ -47,12 +48,15 @@ class Stop:
     latitude: float
     longitude: float
 
+    def is_near(self, latitude: float, longitude: float) -> bool:
+        """Return whether a place is close enough to be part of this stop."""
+        north = latitude - self.latitude
+        east = (longitude - self.longitude) * math.cos(math.radians(self.latitude))
+        return math.hypot(north, east) * METRES_PER_DEGREE <= SAME_STOP_METRES
+
     def is_end_of(self, end: TripEnd) -> bool:
         """Return whether a trip finishes at this stop."""
-        north = end.latitude - self.latitude
-        east = (end.longitude - self.longitude) * math.cos(math.radians(self.latitude))
-        metres = math.hypot(north, east) * METRES_PER_DEGREE
-        return end.name == self.name and metres <= SAME_STOP_METRES
+        return end.name == self.name and self.is_near(end.latitude, end.longitude)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -166,14 +170,11 @@ class ReclaimClient:
             lambda reply: _positions(reply, self._now()),
         )
 
-    async def bus_position(self, fleet_number: str) -> BusPosition | None:
-        """Return where a bus is, or None if Reclaim does not list it."""
-        positions = await self._get_shared(
-            f"{API_URL}/buses",
-            {"system": "mtc", "bus": fleet_number},
-            lambda reply: _positions(reply, self._now()),
+    async def fleet_positions(self) -> Mapping[str, BusPosition]:
+        """Return the position of every bus, for those not near the stop."""
+        return await self._get_shared(
+            f"{MAPS_URL}/rt/vehicle_positions.json", {}, _fleet_positions
         )
-        return positions.get(fleet_number)
 
     async def feed_status(self) -> FeedStatus:
         """Return the health of the MTC live feed."""
@@ -182,8 +183,13 @@ class ReclaimClient:
     async def trip_ends(self) -> Mapping[str, TripEnd]:
         """Return where every journey ends."""
         return await self._get_shared(
-            f"{MAPS_URL}/data/route_stops.json", {}, _trip_ends, TRIP_ENDS_SHARED_FOR
+            ROUTE_LIST_URL, {}, _trip_ends, TRIP_ENDS_SHARED_FOR
         )
+
+    async def destinations_from(self, stop: Stop) -> list[str]:
+        """Return the names of the last stops of buses that call at a stop."""
+        data = await self._get(ROUTE_LIST_URL, {})
+        return _parse(lambda reply: _destinations(reply, stop), data)
 
     async def _get_shared[T](
         self,
@@ -318,6 +324,35 @@ def _positions(data: Mapping[str, Any], now: datetime) -> dict[str, BusPosition]
         )
         for bus in data["buses"]
     }
+
+
+def _fleet_positions(data: Mapping[str, Any]) -> dict[str, BusPosition]:
+    buses = [entity["vehicle"] for entity in data["entity"]]
+    return {
+        bus["vehicle"]["id"]: BusPosition(
+            fleet_number=bus["vehicle"]["id"],
+            latitude=bus["position"]["latitude"],
+            longitude=bus["position"]["longitude"],
+            fixed_at=datetime.fromtimestamp(int(bus["timestamp"]), UTC),
+            trip_id=bus.get("trip", {}).get("tripId"),
+        )
+        for bus in buses
+    }
+
+
+def _destinations(data: Mapping[str, Any], stop: Stop) -> list[str]:
+    ends = _trip_ends(data)
+    named, near = set(), set()
+    for journey, route in data.items():
+        if stop.is_end_of(ends[journey]):
+            continue
+        for _, name, latitude, longitude in route["d"][0]["s"][:-1]:
+            if stop.is_near(latitude, longitude):
+                near.add(ends[journey].name)
+                if name == stop.name:
+                    named.add(ends[journey].name)
+    # Reclaim's search shortens a few names, so those stops match by place alone.
+    return sorted(named or near)
 
 
 def _trip_ends(data: Mapping[str, Any]) -> dict[str, TripEnd]:

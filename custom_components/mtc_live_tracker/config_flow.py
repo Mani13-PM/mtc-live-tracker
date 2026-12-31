@@ -29,6 +29,7 @@ from homeassistant.helpers.selector import (
 
 from .const import (
     CONF_ALL_STOP_IDS,
+    CONF_DESTINATIONS,
     CONF_ROUTES,
     CONF_STOP_IDS,
     DEFAULT_SCAN_INTERVAL,
@@ -50,6 +51,7 @@ class MtcConfigFlow(ConfigFlow, domain=DOMAIN):
         self._stops: list[Stop] = []
         self._stop: Stop
         self._routes: list[str] = []
+        self._destinations: list[str] = []
 
     @staticmethod
     @callback
@@ -94,6 +96,7 @@ class MtcConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             self._stop = self._stops[int(user_input[CONF_STOP])]
             self._routes = await _routes_at(self.hass, self._stop)
+            self._destinations = await _destinations_from(self.hass, self._stop)
             return await self.async_step_settings()
         options = [
             SelectOptionDict(
@@ -121,7 +124,7 @@ class MtcConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_show_form(
                 step_id="settings",
                 data_schema=self.add_suggested_values_to_schema(
-                    _settings_schema(stop.stop_ids, self._routes),
+                    _settings_schema(stop.stop_ids, self._routes, self._destinations),
                     {
                         CONF_STOP_IDS: list(stop.stop_ids),
                         CONF_SCAN_INTERVAL: DEFAULT_SCAN_INTERVAL,
@@ -136,6 +139,8 @@ class MtcConfigFlow(ConfigFlow, domain=DOMAIN):
             CONF_LONGITUDE: stop.longitude,
         }
         title = " ".join([stop.name, *options[CONF_ROUTES]])
+        if options[CONF_DESTINATIONS]:
+            title += f" to {', '.join(options[CONF_DESTINATIONS])}"
         if self.source == SOURCE_RECONFIGURE:
             return self.async_update_reload_and_abort(
                 self._get_reconfigure_entry(), title=title, data=data, options=options
@@ -145,6 +150,7 @@ class MtcConfigFlow(ConfigFlow, domain=DOMAIN):
                 **data,
                 CONF_STOP_IDS: options[CONF_STOP_IDS],
                 CONF_ROUTES: options[CONF_ROUTES],
+                CONF_DESTINATIONS: options[CONF_DESTINATIONS],
             }
         )
         return self.async_create_entry(title=title, data=data, options=options)
@@ -168,10 +174,17 @@ class MtcOptionsFlow(OptionsFlowWithReload):
             return self.async_create_entry(
                 data=_clean_settings(user_input, stop.stop_ids)
             )
+        # Keep earlier choices on the form even if Reclaim no longer lists them.
+        chosen = self.config_entry.options.get(CONF_DESTINATIONS, [])
+        destinations = await _destinations_from(self.hass, stop)
         return self.async_show_form(
             step_id="init",
             data_schema=self.add_suggested_values_to_schema(
-                _settings_schema(stop.stop_ids, await _routes_at(self.hass, stop)),
+                _settings_schema(
+                    stop.stop_ids,
+                    await _routes_at(self.hass, stop),
+                    sorted({*destinations, *chosen}),
+                ),
                 self.config_entry.options,
             ),
         )
@@ -187,12 +200,25 @@ async def _routes_at(hass: HomeAssistant, stop: Stop) -> list[str]:
     return sorted(live | {item.route for item in departures.scheduled})
 
 
-def _settings_schema(stop_ids: tuple[str, ...], routes: list[str]) -> probatio.Schema:
+async def _destinations_from(hass: HomeAssistant, stop: Stop) -> list[str]:
+    """Return the destinations to choose from."""
+    try:
+        return await get_client(hass).destinations_from(stop)
+    except ReclaimError:
+        return []
+
+
+def _settings_schema(
+    stop_ids: tuple[str, ...], routes: list[str], destinations: list[str]
+) -> probatio.Schema:
     """Return the settings form."""
     return probatio.Schema(
         {
             probatio.Optional(CONF_ROUTES): SelectSelector(
                 SelectSelectorConfig(options=routes, multiple=True, custom_value=True)
+            ),
+            probatio.Optional(CONF_DESTINATIONS): SelectSelector(
+                SelectSelectorConfig(options=destinations, multiple=True)
             ),
             probatio.Optional(CONF_STOP_IDS): SelectSelector(
                 SelectSelectorConfig(options=list(stop_ids), multiple=True)
@@ -217,6 +243,7 @@ def _clean_settings(
     chosen = answers.get(CONF_STOP_IDS) or stop_ids
     return {
         CONF_ROUTES: sorted(routes - {""}),
+        CONF_DESTINATIONS: sorted(answers.get(CONF_DESTINATIONS, [])),
         CONF_STOP_IDS: [stop_id for stop_id in stop_ids if stop_id in chosen],
         CONF_SCAN_INTERVAL: int(answers[CONF_SCAN_INTERVAL]),
     }

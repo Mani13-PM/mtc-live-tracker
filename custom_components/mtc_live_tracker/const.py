@@ -7,6 +7,7 @@ USER_AGENT = (
 )
 ATTRIBUTION = "Live bus data: MTC, via reclaim.city"
 CONF_ALL_STOP_IDS = "all_stop_ids"
+CONF_DESTINATIONS = "destinations"
 CONF_ROUTES = "routes"
 CONF_STOP_IDS = "stop_ids"
 DEFAULT_SCAN_INTERVAL = 60

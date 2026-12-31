@@ -160,12 +160,61 @@ async def test_destinations_survive_a_missing_route_list(
     assert state(hass, ETAS[0]).attributes["destination"] == "Periyar Nagar B.T."
 
 
+async def test_shows_only_the_chosen_destinations(
+    hass: HomeAssistant, reclaim: FakeReclaim, entry: MockConfigEntry
+) -> None:
+    """A bus with an unknown destination stays, so the user cannot miss it."""
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, "destinations": ["Periyar Nagar B.T."]}
+    )
+    reclaim.departures = departures_reply(
+        [live_bus(bus=bus) for bus in ("OTHER", "UNKNOWN", "CHOSEN")]
+    )
+    reclaim.trip_ends = {"100": PERIYAR_NAGAR, "300": ("Guindy", 13.0092, 80.2110)}
+    reclaim.nearby = position_reply("OTHER", trip_id="300-O-UP-1")["buses"]
+    reclaim.fleet = position_reply("CHOSEN", trip_id="100-O-UP-1")["buses"]
+
+    await set_up(hass, entry)
+
+    shown = [state(hass, name).attributes.get("fleet_number") for name in ETAS]
+    assert shown == ["UNKNOWN", "CHOSEN", None]
+
+
+@pytest.mark.parametrize("failing", [set(), {"buses", "vehicle_positions.json"}])
+async def test_a_filter_at_a_busy_stop_stays_within_the_request_limit(
+    hass: HomeAssistant,
+    reclaim: FakeReclaim,
+    entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    failing: set[str],
+) -> None:
+    """Looking through 80 buses takes no more requests than looking at three."""
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, "destinations": ["Guindy"]}
+    )
+    fleet = [f"B{n}" for n in range(80)]
+    reclaim.departures = departures_reply([live_bus(bus=bus) for bus in fleet])
+    reclaim.trip_ends = {"100": PERIYAR_NAGAR}
+    reclaim.fleet = [position_reply(bus)["buses"][0] for bus in fleet]
+    await set_up(hass, entry)
+    assert states(hass, ETAS) == ["unknown"] * 3
+    reclaim.requests.clear()
+
+    reclaim.failing = failing
+    reclaim.feed_updated_at += timedelta(minutes=10)
+    await refresh(hass, freezer, times=10)
+
+    assert len(reclaim.requests) <= 40
+    # Buses already known to go elsewhere stay hidden while positions fail.
+    assert states(hass, ETAS) == ["unknown"] * 3
+
+
 async def test_location_can_be_shown_on_a_map(
     hass: HomeAssistant, reclaim: FakeReclaim, entry: MockConfigEntry
 ) -> None:
     """A location has coordinates and says when it is stale."""
     reclaim.departures = departures_reply([live_bus()])
-    reclaim.positions = {"T0001": position_reply("T0001", fix_age_s=660)}
+    reclaim.fleet = position_reply("T0001", fix_age_s=660)["buses"]
 
     await set_up(hass, entry)
 
@@ -268,7 +317,7 @@ async def test_missing_position_keeps_the_last_one(
     reclaim.departures = departures_reply([live_bus()])
     await set_up(hass, entry)
 
-    reclaim.failing = {"buses"}
+    reclaim.failing = {"buses", "vehicle_positions.json"}
     await refresh(hass, freezer, times=3)
 
     assert state(hass, ETAS[0]).state == "8"
