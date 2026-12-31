@@ -22,13 +22,17 @@ BUSES_EACH_WAY = 5
 HELP = (
     "See the next live MTC buses at your stop in Chennai.\n\n"
     "All buses at a stop:\n/stop Velachery\n\n"
-    "Only buses that go where you are going:\n/go Adyar B.T. to Velachery\n\n"
+    "Only buses from where you get on to where you are going:\n"
+    "/go Adyar B.T. to Velachery\n\n"
     "Where the buses on a route are:\n/bus 91R\n\n"
     "Stops and buses around you:\n/nearby\n\n"
     "This bot is unofficial. It is not affiliated with MTC or Reclaim."
 )
 NO_NAME = "Which stop? Send its name too, such as:\n/stop Velachery"
-NO_TRIP = "From where to where? Send both, such as:\n/go Adyar B.T. to Velachery"
+NO_TRIP = (
+    "Send the stop where you get on, then where you are going, such as:\n"
+    "/go Adyar B.T. to Velachery"
+)
 SHARE = (
     "Press the button below to share where you are.\n\n"
     "I don't save your location. To find stops, I send Reclaim only your "
