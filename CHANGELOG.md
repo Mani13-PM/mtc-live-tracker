@@ -14,5 +14,5 @@
 - A setup guide, including alerts on Telegram
 - Route numbers on map markers, in the colour of the bus type
 - Estimated speed of each bus, averaged between its last two GPS reports
-- The start of a Telegram bot that works without Home Assistant, with `/stop`, `/go`, `/bus` and `/nearby` commands
+- An early Telegram bot that works without Home Assistant, with `/stop`, `/go`, `/bus` and `/nearby` commands
 - A ready-made dashboard card with a map, estimated speeds, number plates and a colour legend

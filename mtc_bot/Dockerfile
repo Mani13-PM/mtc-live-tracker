@@ -1,6 +1,4 @@
-# Build from the top folder of the repository:
-#   docker build --tag mtc-bot --file mtc_bot/Dockerfile .
-#   docker run --env TELEGRAM_BOT_TOKEN mtc-bot
+# README.md in this folder explains how to build and run it.
 FROM python:3.14-slim
 WORKDIR /app
 COPY mtc_bot/requirements.txt .

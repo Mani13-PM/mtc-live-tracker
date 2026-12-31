@@ -182,6 +182,10 @@ This is an unofficial project. It is not affiliated with or endorsed by MTC or R
 
 Inspired by [BMTC Live Tracker](https://github.com/Adil-MohammedK/bmtcapp-ntfy) by Adil-MohammedK.
 
+## Telegram bot, without Home Assistant
+
+There is also a Telegram bot that answers commands such as `/stop Velachery`. It is an early test that nobody has tried on real Telegram yet, so there is no public bot to use. If you have a Telegram account and a computer that can stay on, you can help by [running your own](mtc_bot/README.md).
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). The code is under the [MIT licence](LICENSE).

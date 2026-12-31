@@ -45,7 +45,10 @@ jobs:
       - uses: actions/checkout@v7
       - run: docker build --tag mtc-bot --file mtc_bot/Dockerfile .
       # It asks for a token only after loading everything it needs.
-      - run: docker run --rm mtc-bot 2>&1 | grep "Set TELEGRAM_BOT_TOKEN"
+      - run: |
+          echo "TELEGRAM_BOT_TOKEN=" > mtc_bot/token.txt
+          docker run --rm --env-file mtc_bot/token.txt mtc-bot 2>&1 |
+            grep "Set TELEGRAM_BOT_TOKEN"
 
   hacs:
     name: HACS validation

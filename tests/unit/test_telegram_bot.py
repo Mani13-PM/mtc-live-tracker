@@ -1,6 +1,8 @@
 """Tests for the Telegram bot, using a made-up Telegram."""
 
 import json
+import logging
+import sys
 from collections.abc import AsyncIterator
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -14,6 +16,7 @@ from telegram.request import BaseRequest, RequestData
 from custom_components.mtc_live_tracker.limiter import RequestLimiter
 from custom_components.mtc_live_tracker.reclaim import ReclaimClient
 from mtc_bot import text
+from mtc_bot.__main__ import HideToken
 from mtc_bot.bot import BusBot
 from tests.fakes import (
     ADYAR,
@@ -478,3 +481,20 @@ async def test_pressing_refresh_twice_is_harmless(
     rider.telegram.refusal = "Chat not found"
     await rider.press("SM3")
     assert "Chat not found" in caplog.text
+
+
+def test_the_log_never_shows_the_token() -> None:
+    """Telegram's library puts the token in its messages and errors."""
+    try:
+        raise ValueError("1:secret was rejected")
+    except ValueError:
+        error = sys.exc_info()
+    record = logging.LogRecord(
+        "telegram", logging.ERROR, "", 0, "GET /bot%s/getMe", ("1:secret",), error
+    )
+
+    line = HideToken("1:secret").format(record)
+
+    assert "secret" not in line
+    assert "GET /bot[token]/getMe" in line
+    assert "ValueError: [token] was rejected" in line
