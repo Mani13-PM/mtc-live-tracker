@@ -1,0 +1,26 @@
+name: Bug report
+description: Something is wrong or missing
+labels: [bug]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: input
+    id: stop
+    attributes:
+      label: Stop and route
+      description: Leave out your home stop if you would rather not share it.
+  - type: input
+    id: versions
+    attributes:
+      label: Integration and Home Assistant versions
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      render: text
