@@ -128,6 +128,33 @@ async def test_departures_accepts_a_bus_without_plate_or_delay() -> None:
     assert parsed.delay_minutes is None
 
 
+async def test_departures_when_another_stop_is_closer() -> None:
+    """Stop IDs that the reply does not cover are asked for one by one."""
+    session = FakeSession(
+        FakeResponse(departures_reply([live_bus(stop_id="X1")], stop_ids=("X1",))),
+        FakeResponse(departures_reply([live_bus(bus="T2", in_min=9)])),
+        FakeResponse(departures_reply([live_bus(stop_id="S00426", bus="T3")])),
+    )
+
+    departures = await make_client(session).departures(BROADWAY)
+
+    assert [bus.fleet_number for bus in departures.live] == ["T3", "T2"]
+    asked = [options["params"]["stop"] for _, options in session.requests]
+    assert asked == ["13.08792,80.28382", "SM3", "S00426"]
+
+
+async def test_departures_without_a_removed_stop_id() -> None:
+    """A stop ID that MTC removed does not hide the buses at the others."""
+    session = FakeSession(
+        FakeResponse(departures_reply([live_bus()], stop_ids=("SM3",))),
+        FakeResponse({"error": "no Chennai MTC stop"}, status=400),
+    )
+
+    departures = await make_client(session).departures(BROADWAY)
+
+    assert len(departures.live) == 1
+
+
 async def test_timetable_includes_routes_missing_from_the_shortened_list() -> None:
     """A route's first departure is used when the list was cut before it."""
     session = FakeSession(

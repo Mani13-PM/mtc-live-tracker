@@ -16,3 +16,4 @@
 - Estimated speed of each bus, averaged between its last two GPS reports
 - An early Telegram bot that works without Home Assistant, with `/stop`, `/go`, `/bus` and `/nearby` commands
 - A ready-made dashboard card with a map, estimated speeds, number plates and a colour legend
+- Buses at stops such as Guindy B.T., where another stop is close by, are no longer missing
