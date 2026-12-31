@@ -23,7 +23,7 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: ruff check .
       - run: ruff format --check .
-      - run: mypy custom_components tests
+      - run: mypy custom_components mtc_bot tests
 
   tests:
     name: Tests
@@ -37,6 +37,15 @@ jobs:
           cache-dependency-path: requirements-dev.txt
       - run: pip install -r requirements-dev.txt
       - run: pytest
+
+  bot:
+    name: Telegram bot image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build --tag mtc-bot --file mtc_bot/Dockerfile .
+      # It asks for a token only after loading everything it needs.
+      - run: docker run --rm mtc-bot 2>&1 | grep "Set TELEGRAM_BOT_TOKEN"
 
   hacs:
     name: HACS validation
