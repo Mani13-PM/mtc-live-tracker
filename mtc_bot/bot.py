@@ -7,18 +7,30 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
-from telegram.constants import ParseMode
+from telegram import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    KeyboardButton,
+    ReplyKeyboardMarkup,
+    Update,
+)
+from telegram.constants import ChatType, ParseMode
 from telegram.error import BadRequest
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
     CommandHandler,
     ContextTypes,
+    MessageHandler,
+    filters,
 )
 
-from custom_components.mtc_live_tracker.board import Board
-from custom_components.mtc_live_tracker.finder import BusFinder, buses_on_route
+from custom_components.mtc_live_tracker.board import STALE_AFTER, Board
+from custom_components.mtc_live_tracker.finder import (
+    BusFinder,
+    buses_near,
+    buses_on_route,
+)
 from custom_components.mtc_live_tracker.reclaim import (
     ReclaimClient,
     ReclaimError,
@@ -36,6 +48,8 @@ type App = Application[Any, Any, Any, Any, Any, Any]
 
 BUSES_SHOWN = 5
 CHOICES_SHOWN = 10
+NEARBY_SHOWN = 5
+NEARBY_METRES = 1000
 ROUTE_BUTTON = "bus:"
 # People at the same stop share an answer, which saves requests to Reclaim.
 BOARD_SHARED_FOR = timedelta(seconds=30)
@@ -63,6 +77,10 @@ class BusBot:
         app.add_handler(CommandHandler("stop", self.stop))
         app.add_handler(CommandHandler("go", self.go))
         app.add_handler(CommandHandler("bus", self.bus))
+        app.add_handler(CommandHandler("nearby", self.nearby))
+        app.add_handler(
+            MessageHandler(filters.LOCATION & filters.ChatType.PRIVATE, self.location)
+        )
         app.add_handler(CallbackQueryHandler(self.press))
 
     async def help(self, update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
@@ -135,10 +153,74 @@ class BusBot:
         else:
             await message.reply_text(text.NO_ROUTE)
 
+    async def nearby(self, update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
+        """Ask where the user is. Telegram allows this only in a direct chat."""
+        if (message := update.effective_message) is None:
+            return
+        if message.chat.type != ChatType.PRIVATE:
+            await message.reply_text(text.SHARE_PRIVATELY)
+            return
+        button = KeyboardButton("Share my location", request_location=True)
+        await message.reply_text(
+            text.SHARE,
+            reply_markup=ReplyKeyboardMarkup(
+                [[button]], resize_keyboard=True, one_time_keyboard=True
+            ),
+        )
+
+    async def location(self, update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
+        """Show the stops and buses around a location."""
+        message = update.message
+        if message is None or (place := message.location) is None:
+            return
+        now = self._now()
+        try:
+            stops = self._remember(await self._client.stops_near(place))
+            if not stops:
+                await message.reply_text(text.NO_STOPS_NEAR)
+                return
+            feed = await self._client.feed_status()
+            routes = await self._client.route_list()
+            fleet = await self._client.fleet_positions()
+        except ReclaimError as err:
+            await message.reply_text(_problem(err))
+            return
+        self._speeds.update(fleet)
+        if Board(next_buses=(), feed=feed).is_live(now):
+            buses = [
+                bus
+                for bus in buses_near(place, NEARBY_METRES, routes, fleet)
+                if now - bus.position.fixed_at <= STALE_AFTER
+            ]
+            reply = text.nearby_text(place, buses[:NEARBY_SHOWN], now)
+        else:
+            reply = text.DOWN
+        choices = [
+            [
+                InlineKeyboardButton(
+                    f"{stop.name}, {text.distance_text(place, stop)}",
+                    callback_data=_data(stop),
+                )
+            ]
+            for stop in stops[:NEARBY_SHOWN]
+        ]
+        await message.reply_text(
+            reply,
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(choices),
+        )
+
     async def _search(self, name: str) -> list[Stop]:
-        """Find stops by name, and remember them for the buttons."""
-        stops = await self._client.search_stops(name)
-        self._stops |= {stop.stop_ids[0]: stop for stop in stops}
+        """Find stops by name."""
+        return self._remember(await self._client.search_stops(name))
+
+    def _remember(self, stops: list[Stop]) -> list[Stop]:
+        """Keep stops that buttons will refer to."""
+        for stop in stops:
+            known = self._stops.get(stop.stop_ids[0])
+            # A search by place can find fewer of a stop's IDs than one by name.
+            if known is None or len(known.stop_ids) < len(stop.stop_ids):
+                self._stops[stop.stop_ids[0]] = stop
         return stops
 
     async def press(self, update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
@@ -268,7 +350,7 @@ def _refresh(data: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([[InlineKeyboardButton("Refresh", callback_data=data)]])
 
 
-def _data(stop: Stop, destination: Stop | None) -> str:
+def _data(stop: Stop, destination: Stop | None = None) -> str:
     """Return what a button carries, to find its stops again."""
     return ">".join(place.stop_ids[0] for place in (stop, destination) if place)
 
