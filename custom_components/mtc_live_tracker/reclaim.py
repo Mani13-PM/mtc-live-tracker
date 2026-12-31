@@ -7,6 +7,7 @@ import asyncio
 import json
 import math
 from collections.abc import Callable, Collection, Mapping
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any, Protocol
@@ -38,6 +39,10 @@ class ReclaimError(Exception):
 
 class RequestDeferredError(ReclaimError):
     """The request must wait its turn, to stay inside Reclaim's limits."""
+
+
+class UnknownPlaceError(ReclaimError):
+    """Reclaim knows no such stop."""
 
 
 class Place(Protocol):
@@ -211,15 +216,38 @@ class ReclaimClient:
         """Return a stop's live and scheduled departures, on some routes or on all."""
         params = {
             "system": "mtc",
-            "stop": f"{stop.latitude},{stop.longitude}",
             "window_min": str(TIMETABLE_MINUTES),
             "limit": str(MAX_RESULTS),
         }
         if len(routes) == 1:
             # The busiest stops have more buses than Reclaim lists in one reply.
             params["route"] = next(iter(routes))
-        data = await self._get(f"{API_URL}/departures", params)
-        return _parse(lambda reply: _departures(reply, stop, routes, self._now()), data)
+
+        async def ask(place: str) -> Mapping[str, Any]:
+            return await self._get(f"{API_URL}/departures", {**params, "stop": place})
+
+        # One request by place covers all stop IDs, unless another stop is closer.
+        replies = [await ask(f"{stop.latitude},{stop.longitude}")]
+        covered = _parse(lambda reply: set(reply["stop"]["stop_ids"]), replies[0])
+        for stop_id in stop.stop_ids:
+            if stop_id not in covered:
+                with suppress(UnknownPlaceError):
+                    replies.append(await ask(stop_id))
+        found = [
+            _parse(lambda reply: _departures(reply, stop, routes, self._now()), data)
+            for data in replies
+        ]
+        return Departures(
+            live=tuple(
+                sorted((b for d in found for b in d.live), key=lambda b: b.minutes)
+            ),
+            scheduled=tuple(
+                sorted(
+                    {item for d in found for item in d.scheduled},
+                    key=lambda item: (item.departs_at, item.route, item.destination),
+                )
+            ),
+        )
 
     async def positions_near(self, stop: Stop) -> Mapping[str, BusPosition]:
         """Return the positions of the 100 buses closest to a stop."""
@@ -304,6 +332,8 @@ class ReclaimClient:
             ) as response:
                 if response.status == 429 or response.status >= 500:
                     self._limiter.back_off(_retry_after(response))
+                if response.status == 400:
+                    raise UnknownPlaceError("Reclaim does not know this place")
                 if response.status != 200:
                     raise ReclaimError(f"Reclaim returned HTTP {response.status}")
                 # The route list is large, so read it outside the event loop.
@@ -405,13 +435,8 @@ def _departures(
     }
     this_minute = now.replace(second=0, microsecond=0)
     return Departures(
-        live=tuple(sorted(live, key=lambda bus: bus.minutes)),
-        scheduled=tuple(
-            sorted(
-                (item for item in scheduled if item.departs_at >= this_minute),
-                key=lambda item: (item.departs_at, item.route, item.destination),
-            )
-        ),
+        live=tuple(live),
+        scheduled=tuple(item for item in scheduled if item.departs_at >= this_minute),
     )
 
 

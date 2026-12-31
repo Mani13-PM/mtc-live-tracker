@@ -37,9 +37,11 @@ def departures_reply(
     buses: list[dict[str, Any]],
     departures: list[dict[str, Any]] | None = None,
     routes: list[dict[str, Any]] | None = None,
+    stop_ids: tuple[str, ...] = BROADWAY.stop_ids,
 ) -> dict[str, Any]:
     """Return a departures reply."""
     return {
+        "stop": {"stop_ids": stop_ids},
         "live": {"buses": buses},
         "timetable": {"departures": departures or [], "routes": routes or []},
     }
