@@ -1,21 +1,136 @@
 # Chennai MTC Live Tracker
 
-A Home Assistant integration that will show the next MTC buses at your stop, with estimated arrival times and locations.
+See the next live MTC buses at your stop in [Home Assistant](https://www.home-assistant.io/), and get an alert when your bus is close. It needs no server or account of its own.
 
-> **In development.** There is nothing to install yet.
+> **Not released yet.** The steps below install a test version, which can change without notice.
 
-## What the first release will do
+## What you get
 
-- Show the next three live buses at a stop, with optional route and destination filters
-- Put those buses on a Home Assistant map
-- Show how old each GPS position is, and keep timetable times separate from live ones
-- Alert you when your bus is close, using a ready-made automation
+- The next three live buses at a stop, with their estimated arrival times
+- Only the buses you can use, by route or by where you are going
+- Those buses on a map, with the age of each GPS position
+- An alert when a bus is close
 
-It will run entirely inside Home Assistant, with no server or account.
+## Before you start
 
-## Data and credits
+- You need a running Home Assistant, version 2026.10.4 or later. If you don't have one, see [how to install it](https://www.home-assistant.io/installation/).
+- Until this project is in the Home Assistant Marketplace, installing it also needs a free GitHub account.
 
-Live bus data: MTC, via [reclaim.city](https://reclaim.city/). Arrival times are estimates.
+## Install
+
+### Home Assistant 2026.11 or later
+
+1. Go to **Settings** > **Marketplace**.
+2. In the upper-right corner, select **Add from link**.
+3. Enter `https://github.com/Mani13-PM/mtc-live-tracker` and select **Add**.
+4. If Home Assistant asks you to connect GitHub, follow the steps it shows.
+5. Open **Chennai MTC Live Tracker** in the list and select **Install**.
+6. If Home Assistant asks for a restart, restart it.
+
+### Home Assistant 2026.10
+
+You need [HACS](https://hacs.xyz/).
+
+1. In HACS, select the three dots in the top right corner, then **Custom repositories**.
+2. Add `https://github.com/Mani13-PM/mtc-live-tracker` with the type **Integration**.
+3. Open **Chennai MTC Live Tracker** in the list and download it.
+4. Restart Home Assistant.
+
+## Add your stop
+
+1. Go to **Settings** > **Devices & services** and select **Add integration**.
+2. Search for **Chennai MTC Live Tracker**.
+3. Type the name of your stop, such as `Velachery`, and choose it from the matches.
+4. Choose the settings. You can leave them all as they are.
+
+| Setting | What it does |
+|---|---|
+| Routes | Shows only these routes. `51` does not include `51A`. |
+| Going to | Shows only buses that stop at one of these places after your stop. |
+| Stop IDs | A stop can have several, such as one on each side of the road. Remove any you don't use. |
+| Refresh every | Buses report about every 3 minutes, so faster than 60 seconds rarely helps. |
+
+To change the settings later, open the stop under **Settings** > **Devices & services**. You can add the same stop twice with different settings, for example one for work and one for home.
+
+## What each stop shows
+
+| Entity | What it shows |
+|---|---|
+| Next bus 1, 2 and 3 ETA | Minutes until the bus arrives, with its route, destination, number plate, delay and GPS age |
+| Next bus 1, 2 and 3 location | The last GPS position of the same bus |
+| Live data | Whether live MTC data is working |
+
+Bus 1 is always the next to arrive. Once it has passed, the others move up.
+
+To see the buses on a map, add a [map card](https://www.home-assistant.io/dashboards/map/) to a dashboard and choose the three location entities.
+
+## Get an alert when your bus is close
+
+[![Import the alert into Home Assistant](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FMani13-PM%2Fmtc-live-tracker%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fmtc_live_tracker%2Fbus_is_close.yaml)
+
+1. Select the button above, then **Preview** and **Import blueprint**.
+2. Go to **Settings** > **Automations & scenes** > **Blueprints** and select **MTC bus is close**.
+3. Choose your stop, how many minutes away, and when you want alerts.
+4. Select **Save**.
+
+You get one alert for each bus, as a notification in Home Assistant. To get it on your phone, install the [Home Assistant app](https://companion.home-assistant.io/) and change **What to do** to send a notification to your phone, with `{{ message }}` as the message.
+
+Arrival times are estimates, so allow a few extra minutes to reach the stop.
+
+## More automations
+
+To use one of these, create an empty automation, select the three dots, then **Edit in YAML**. Replace `velachery` with the name in your own entities.
+
+Tell me when the next bus is over 10 minutes late:
+
+```yaml
+alias: Next bus is late
+triggers:
+  - trigger: numeric_state
+    entity_id: sensor.velachery_next_bus_1_eta
+    attribute: delay_minutes
+    above: 10
+actions:
+  - action: persistent_notification.create
+    data:
+      message: >-
+        Bus {{ state_attr('sensor.velachery_next_bus_1_eta', 'route') }} is running late.
+```
+
+Tell me when live data has been down for 5 minutes:
+
+```yaml
+alias: Live bus data is down
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.velachery_live_data
+    to: "off"
+    for:
+      minutes: 5
+actions:
+  - action: persistent_notification.create
+    data:
+      message: Live MTC bus data is down. Arrival times are not shown.
+```
+
+## If something looks wrong
+
+| What you see | Why |
+|---|---|
+| An ETA is "Unknown" | Fewer than three live buses match your settings. |
+| ETAs are "Unavailable" and Live data is off | Reclaim or the MTC feed is down. It recovers by itself. |
+| `stale` is true | The bus has not reported its position for over 10 minutes. It may be waiting at a terminus. |
+| A bus has no destination | Reclaim does not know its trip. It is still shown, even with "Going to" set. |
+| A bus you can see on the road is missing | Not every bus sends its position, or Reclaim could not match it to a route. |
+| No alerts just after saving or restarting | The alert can wait up to 5 minutes before it starts again. |
+
+If that doesn't help, [open an issue](https://github.com/Mani13-PM/mtc-live-tracker/issues).
+
+## Data, privacy and credits
+
+Live bus data: MTC, via [reclaim.city](https://reclaim.city/), a free service that its team pays for. One installation never sends more than 30 requests a minute, and usually far fewer.
+
+Home Assistant sends Reclaim the stops you search for and choose. This integration sends nothing else about you, and nothing to the author.
 
 This is an unofficial project. It is not affiliated with or endorsed by MTC or Reclaim.
 
