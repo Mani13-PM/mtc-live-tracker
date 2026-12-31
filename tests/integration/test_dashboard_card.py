@@ -50,7 +50,10 @@ async def test_lists_each_bus_with_its_type_and_speed(
 ) -> None:
     """The card finds the stop by itself."""
     reclaim.departures = departures_reply(
-        [live_bus(service="Deluxe"), live_bus(bus="LOST", route="17D", in_min=15)]
+        [
+            live_bus(service="Deluxe"),
+            live_bus(bus="LOST", route="17D", in_min=15, plate=None),
+        ]
     )
     reclaim.nearby = position_reply("T0001", fix_age_s=0, trip_id="100-O-UP-1")["buses"]
     reclaim.routes = {"100": [PERIYAR_NAGAR]}
@@ -70,7 +73,8 @@ async def test_lists_each_bus_with_its_type_and_speed(
     assert card_text(hass).partition("\n\n---\n\n")[0] == (
         "**Broadway**\n\n"
         '<font color="#e8772e">⬤</font> **42** to Periyar Nagar B.T.: **8 min**\n'
-        f"Deluxe, estimated speed {kmh} km/h\n\n"
+        f"Deluxe, estimated speed {kmh} km/h\n"
+        "Number plate TN00XX0001\n\n"
         '<font color="#0b57a4">⬤</font> **17D**: **15 min**\n'
         "Type not known, estimated speed not known yet"
     )
