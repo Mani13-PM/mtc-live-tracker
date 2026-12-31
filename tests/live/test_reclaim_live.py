@@ -21,8 +21,8 @@ async def test_reclaim_format() -> None:
 
         nearby = await client.positions_near(velachery)
         trips = [bus.trip_id for bus in nearby.values() if bus.trip_id]
-        ends = await client.trip_ends()
-        assert await client.destinations_from(velachery)
-        known = sum(journey_of(trip) in ends for trip in trips)
+        routes = await client.routes()
+        assert "Saidapet" in await client.destinations_from(velachery)
+        known = sum(journey_of(trip) in routes for trip in trips)
         assert trips
         assert known >= 0.9 * len(trips)

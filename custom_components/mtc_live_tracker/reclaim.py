@@ -18,11 +18,10 @@ from .limiter import RequestLimiter
 
 API_URL = "https://api.reclaim.city/transit/v1"
 MAPS_URL = "https://maps.reclaim.city/mapsv2"
-ROUTE_LIST_URL = f"{MAPS_URL}/data/route_stops.json"
 INDIA = timezone(timedelta(hours=5, minutes=30))
 TIMEOUT = ClientTimeout(total=15)
 SHARED_FOR = timedelta(minutes=2)
-TRIP_ENDS_SHARED_FOR = timedelta(hours=1)
+ROUTES_SHARED_FOR = timedelta(hours=1)
 NEARBY_METRES = 5000
 # Different stops can share a name, but the bays of one stop are closer than this.
 SAME_STOP_METRES = 300
@@ -48,24 +47,39 @@ class Stop:
     latitude: float
     longitude: float
 
-    def is_near(self, latitude: float, longitude: float) -> bool:
+    def is_near(self, place: RouteStop) -> bool:
         """Return whether a place is close enough to be part of this stop."""
-        north = latitude - self.latitude
-        east = (longitude - self.longitude) * math.cos(math.radians(self.latitude))
+        north = place.latitude - self.latitude
+        east = (place.longitude - self.longitude) * math.cos(
+            math.radians(self.latitude)
+        )
         return math.hypot(north, east) * METRES_PER_DEGREE <= SAME_STOP_METRES
 
-    def is_end_of(self, end: TripEnd) -> bool:
-        """Return whether a trip finishes at this stop."""
-        return end.name == self.name and self.is_near(end.latitude, end.longitude)
+    def includes(self, place: RouteStop) -> bool:
+        """Return whether a stop on a route is this one.
+
+        Different stops can share a name, so the place has to match too.
+        """
+        return place.name == self.name and self.is_near(place)
+
+    def later_stops(self, route: Route) -> Route:
+        """Return the stops a bus reaches after this one, if it calls here."""
+        calls = [n for n, place in enumerate(route) if self.includes(place)]
+        # Reclaim's search shortens a few names, so those stops match by place alone.
+        calls = calls or [n for n, place in enumerate(route) if self.is_near(place)]
+        return route[calls[0] + 1 :] if calls else ()
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class TripEnd:
-    """The last stop of a trip."""
+class RouteStop:
+    """One stop on a route."""
 
     name: str
     latitude: float
     longitude: float
+
+
+type Route = tuple[RouteStop, ...]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -180,16 +194,15 @@ class ReclaimClient:
         """Return the health of the MTC live feed."""
         return await self._get_shared(f"{MAPS_URL}/rt/status.json", {}, _feed_status)
 
-    async def trip_ends(self) -> Mapping[str, TripEnd]:
-        """Return where every journey ends."""
+    async def routes(self) -> Mapping[str, Route]:
+        """Return the stops of every journey, in order."""
         return await self._get_shared(
-            ROUTE_LIST_URL, {}, _trip_ends, TRIP_ENDS_SHARED_FOR
+            f"{MAPS_URL}/data/route_stops.json", {}, _routes, ROUTES_SHARED_FOR
         )
 
     async def destinations_from(self, stop: Stop) -> list[str]:
-        """Return the names of the last stops of buses that call at a stop."""
-        data = await self._get(ROUTE_LIST_URL, {})
-        return _parse(lambda reply: _destinations(reply, stop), data)
+        """Return the names of the stops that buses from a stop go on to."""
+        return await asyncio.to_thread(_destinations, await self.routes(), stop)
 
     async def _get_shared[T](
         self,
@@ -206,7 +219,9 @@ class ReclaimClient:
                 saved: entry for saved, entry in self._shared.items() if now < entry[0]
             }
             if key not in self._shared:
-                answer = _parse(parser, await self._get(url, params))
+                data = await self._get(url, params)
+                # The largest answers take a while, so keep them off the event loop.
+                answer = await asyncio.to_thread(_parse, parser, data)
                 self._shared[key] = (now + keep, answer)
             shared: T = self._shared[key][1]
             return shared
@@ -340,27 +355,28 @@ def _fleet_positions(data: Mapping[str, Any]) -> dict[str, BusPosition]:
     }
 
 
-def _destinations(data: Mapping[str, Any], stop: Stop) -> list[str]:
-    ends = _trip_ends(data)
-    named, near = set(), set()
-    for journey, route in data.items():
-        if stop.is_end_of(ends[journey]):
-            continue
-        for _, name, latitude, longitude in route["d"][0]["s"][:-1]:
-            if stop.is_near(latitude, longitude):
-                near.add(ends[journey].name)
-                if name == stop.name:
-                    named.add(ends[journey].name)
-    # Reclaim's search shortens a few names, so those stops match by place alone.
-    return sorted(named or near)
+def _routes(data: Mapping[str, Any]) -> dict[str, Route]:
+    # The same stops appear on many routes, so keep one copy of each.
+    places: dict[str, RouteStop] = {}
+    for route in data.values():
+        for stop_id, name, latitude, longitude in route["d"][0]["s"]:
+            places.setdefault(
+                stop_id, RouteStop(name=name, latitude=latitude, longitude=longitude)
+            )
+    return {
+        journey: tuple(places[stop[0]] for stop in route["d"][0]["s"])
+        for journey, route in data.items()
+    }
 
 
-def _trip_ends(data: Mapping[str, Any]) -> dict[str, TripEnd]:
-    ends = {}
-    for journey, route in data.items():
-        _, name, latitude, longitude = route["d"][0]["s"][-1]
-        ends[journey] = TripEnd(name=name, latitude=latitude, longitude=longitude)
-    return ends
+def _destinations(routes: Mapping[str, Route], stop: Stop) -> list[str]:
+    calling = [route for route in routes.values() if any(map(stop.includes, route))]
+    names = {
+        place.name
+        for route in calling or routes.values()
+        for place in stop.later_stops(route)
+    }
+    return sorted(names - {stop.name})
 
 
 def _feed_status(data: Mapping[str, Any]) -> FeedStatus:

@@ -26,8 +26,8 @@ from .reclaim import (
     ReclaimClient,
     ReclaimError,
     RequestDeferredError,
+    Route,
     Stop,
-    TripEnd,
     journey_of,
 )
 
@@ -65,7 +65,7 @@ class MtcCoordinator(DataUpdateCoordinator[Board | None]):
         self._client = client
         self._destinations = tuple(entry.options.get(CONF_DESTINATIONS, ()))
         self._known: Mapping[str, BusPosition] = {}
-        self._trip_ends: Mapping[str, TripEnd] = {}
+        self._route_list: Mapping[str, Route] = {}
         self._stop = Stop(
             name=entry.data[CONF_NAME],
             stop_ids=tuple(entry.options[CONF_STOP_IDS]),
@@ -103,7 +103,7 @@ class MtcCoordinator(DataUpdateCoordinator[Board | None]):
         """Fill the slots with the buses the user can take."""
         # If this fails, the last route list is still good.
         with suppress(ReclaimError):
-            self._trip_ends = await self._client.trip_ends()
+            self._route_list = await self._client.routes()
         positions = await _or_empty(self._client.positions_near(self._stop))
         has_fleet = False
         looked_up: dict[str, BusPosition] = {}
@@ -117,26 +117,30 @@ class MtcCoordinator(DataUpdateCoordinator[Board | None]):
             position = positions.get(number) or self._known.get(number)
             if position:
                 looked_up[number] = position
-            end = self._trip_end(position)
-            if end and not self._is_wanted(end):
+            route = self._route(position)
+            if not self._is_wanted(route):
                 continue
+            end = route[-1] if route else None
             found.append(NextBus(bus=bus, position=position, end=end))
             if len(found) == SLOTS:
                 break
         self._known = looked_up
         return tuple(found)
 
-    def _trip_end(self, position: BusPosition | None) -> TripEnd | None:
-        """Return where a bus ends its trip, if its trip is known."""
+    def _route(self, position: BusPosition | None) -> Route:
+        """Return the stops of a bus's trip, or none if its trip is not known."""
         if position is None or position.trip_id is None:
-            return None
-        return self._trip_ends.get(journey_of(position.trip_id))
+            return ()
+        return self._route_list.get(journey_of(position.trip_id), ())
 
-    def _is_wanted(self, end: TripEnd) -> bool:
-        """Leave out buses that finish here or go somewhere the user did not choose."""
-        if self._stop.is_end_of(end):
+    def _is_wanted(self, route: Route) -> bool:
+        """Leave out buses that finish here or do not go where the user wants."""
+        if route and self._stop.includes(route[-1]):
             return False
-        return not self._destinations or end.name in self._destinations
+        later = self._stop.later_stops(route)
+        if not self._destinations or not later:
+            return True
+        return any(place.name in self._destinations for place in later)
 
 
 async def _or_empty(
