@@ -1,0 +1,272 @@
+"""Tests for the Telegram bot, using a made-up Telegram."""
+
+import json
+from collections.abc import AsyncIterator
+from datetime import datetime, timedelta
+from typing import Any, cast
+
+import pytest
+from aiohttp import ClientSession
+from telegram import Update
+from telegram.ext import Application
+from telegram.request import BaseRequest, RequestData
+
+from custom_components.mtc_live_tracker.limiter import RequestLimiter
+from custom_components.mtc_live_tracker.reclaim import ReclaimClient
+from mtc_bot import text
+from mtc_bot.bot import BusBot
+from tests.fakes import (
+    BROADWAY,
+    NOW,
+    PERIYAR_NAGAR,
+    FakeReclaim,
+    departures_reply,
+    live_bus,
+    position_reply,
+)
+
+CHAT = {"id": 5, "type": "private"}
+USER = {"id": 5, "is_bot": False, "first_name": "Rider"}
+BOT = {"id": 1, "is_bot": True, "first_name": "Bus", "username": "bus_bot"}
+MESSAGE = {"message_id": 1, "date": 0, "chat": CHAT}
+
+
+def place(name: str, *stop_ids: str) -> dict[str, Any]:
+    """Return a stop as Reclaim's search sends it."""
+    return {
+        "name": name,
+        "lat": BROADWAY.latitude,
+        "lon": BROADWAY.longitude,
+        "stop_ids": list(stop_ids),
+    }
+
+
+class FakeTelegram(BaseRequest):
+    """Accepts every message, and records what the bot sends."""
+
+    def __init__(self) -> None:
+        """Start with nothing sent."""
+        self.sent: list[dict[str, Any]] = []
+        self.refusal: str | None = None
+
+    @property
+    def read_timeout(self) -> float:
+        """Return a value that Telegram's library requires."""
+        return 1
+
+    async def initialize(self) -> None:
+        """Have nothing to open."""
+
+    async def shutdown(self) -> None:
+        """Have nothing to close."""
+
+    async def do_request(
+        self,
+        url: str,
+        method: str,
+        request_data: RequestData | None = None,
+        *_: object,
+        **__: object,
+    ) -> tuple[int, bytes]:
+        """Answer one request."""
+        page = url.rsplit("/", 1)[1]
+        if page == "getMe":
+            return 200, json.dumps({"ok": True, "result": BOT}).encode()
+        if page == "answerCallbackQuery":
+            return 200, b'{"ok": true, "result": true}'
+        if self.refusal:
+            reply = {"ok": False, "error_code": 400, "description": self.refusal}
+            return 400, json.dumps(reply).encode()
+        assert request_data is not None
+        self.sent.append({"page": page, **request_data.parameters})
+        return 200, json.dumps({"ok": True, "result": MESSAGE}).encode()
+
+
+class Rider:
+    """Someone who uses the bot."""
+
+    def __init__(self) -> None:
+        """Connect the bot to a made-up Telegram and Reclaim."""
+        self.telegram = FakeTelegram()
+        self.reclaim = FakeReclaim()
+        self.reclaim.stops = {"places": [place("Broadway", "SM3", "S00426")]}
+        self.reclaim.routes = {"100": [PERIYAR_NAGAR]}
+        self.now = NOW
+        self.limiter = RequestLimiter()
+        self.app = (
+            Application.builder()
+            .token("1:made-up")
+            .request(self.telegram)
+            .get_updates_request(FakeTelegram())
+            .build()
+        )
+        session = cast(ClientSession, self.reclaim)
+        client = ReclaimClient(session, limiter=self.limiter, now=self.time)
+        BusBot(client, now=self.time).add_to(self.app)
+
+    def time(self) -> datetime:
+        """Return the time that the bot sees."""
+        return self.now
+
+    async def send(self, words: str) -> dict[str, Any]:
+        """Send a command and return the reply."""
+        length = len(words.split()[0])
+        command = {"type": "bot_command", "offset": 0, "length": length}
+        return await self._update(
+            message={**MESSAGE, "from": USER, "text": words, "entities": [command]}
+        )
+
+    async def press(self, data: str) -> dict[str, Any]:
+        """Press a button and return the changed message."""
+        return await self._update(
+            callback_query={
+                "id": "1",
+                "from": USER,
+                "chat_instance": "1",
+                "message": MESSAGE,
+                "data": data,
+            }
+        )
+
+    async def _update(self, **content: Any) -> dict[str, Any]:
+        await self.app.process_update(
+            Update.de_json({"update_id": 1, **content}, self.app.bot)
+        )
+        return self.telegram.sent[-1] if self.telegram.sent else {}
+
+    def requests(self, page: str) -> int:
+        """Count the requests to one of Reclaim's pages."""
+        return sum(url.endswith(f"/{page}") for url, _ in self.reclaim.requests)
+
+
+@pytest.fixture
+async def rider() -> AsyncIterator[Rider]:
+    """Return a rider whose bot is running."""
+    rider = Rider()
+    async with rider.app:
+        yield rider
+
+
+def buttons(reply: dict[str, Any]) -> list[tuple[str, str]]:
+    """Return the label and data of each button."""
+    return [
+        (button["text"], button["callback_data"])
+        for row in reply["reply_markup"]["inline_keyboard"]
+        for button in row
+    ]
+
+
+async def test_shows_the_next_buses(rider: Rider) -> None:
+    """A single match is shown at once, with what is known about each bus."""
+    rider.reclaim.departures = departures_reply(
+        [
+            live_bus(service="Deluxe", in_min=0),
+            live_bus(bus="LOST", route="17D", plate=None, in_min=15),
+        ]
+    )
+
+    reply = await rider.send("/stop broadway")
+
+    assert reply["parse_mode"] == "HTML"
+    assert reply["text"] == (
+        "<b>Broadway</b>\n\n"
+        "<b>42</b> to Periyar Nagar B.T.: <b>due now</b>\n"
+        "Deluxe\n"
+        "Number plate TN00XX0001\n\n"
+        "<b>17D</b>: <b>15 min</b>\n\n"
+        "Updated at 06:47. Times and speeds are estimates.\n"
+        "Live bus data: MTC, via reclaim.city"
+    )
+    assert buttons(reply) == [("Refresh", "SM3")]
+
+
+async def test_refresh_adds_the_estimated_speed(rider: Rider) -> None:
+    """The second GPS report gives a speed, and the message is changed in place."""
+    rider.reclaim.departures = departures_reply([live_bus()])
+    rider.reclaim.nearby = position_reply("T0001", fix_age_s=0)["buses"]
+    await rider.send("/stop Broadway")
+
+    rider.now += timedelta(minutes=3)
+    rider.reclaim.feed_updated_at = rider.now
+    rider.reclaim.nearby = position_reply("T0001", fix_age_s=0, lat=13.109)["buses"]
+    reply = await rider.press("SM3")
+
+    assert reply["page"] == "editMessageText"
+    assert "Ordinary, estimated speed 20 km/h" in reply["text"]
+
+
+async def test_asks_which_stop_when_several_match(rider: Rider) -> None:
+    """Stops with the same name also show their stop IDs."""
+    rider.reclaim.stops = {
+        "places": [place("Adyar", "A1"), place("Adyar", "A2"), place("Adyar Gate", "G")]
+    }
+
+    choice = await rider.send("/stop adyar")
+
+    assert choice["text"] == text.CHOOSE
+    assert buttons(choice) == [
+        ("Adyar (A1)", "A1"),
+        ("Adyar (A2)", "A2"),
+        ("Adyar Gate", "G"),
+    ]
+    assert "<b>Adyar Gate</b>" in (await rider.press("G"))["text"]
+
+
+async def test_people_at_one_stop_share_an_answer(rider: Rider) -> None:
+    """A busy stop does not use up the request limit."""
+    await rider.send("/stop Broadway")
+    await rider.send("/stop Broadway")
+    assert rider.requests("departures") == 1
+
+    rider.now += timedelta(seconds=31)
+    await rider.press("SM3")
+    assert rider.requests("departures") == 2
+
+
+@pytest.mark.parametrize(
+    ("words", "answer"),
+    [
+        ("/start", text.HELP),
+        ("/help", text.HELP),
+        ("/stop", text.NO_NAME),
+        ("/stop Brodway", text.NO_MATCH),
+    ],
+)
+async def test_explains_what_to_do(rider: Rider, words: str, answer: str) -> None:
+    """Every command gets a reply, even a mistaken one."""
+    rider.reclaim.stops = {"places": []}
+
+    assert (await rider.send(words))["text"] == answer
+
+
+async def test_explains_problems(rider: Rider) -> None:
+    """Failures give a message instead of silence."""
+    assert "No live buses to show." in (await rider.send("/stop Broadway"))["text"]
+    assert (await rider.press("OLD"))["text"] == text.EXPIRED
+
+    rider.now += timedelta(minutes=6)
+    assert "data is down" in (await rider.press("SM3"))["text"]
+
+    rider.now += timedelta(minutes=1)
+    rider.reclaim.failing = {"departures", "stops"}
+    assert (await rider.press("SM3"))["text"] == text.FAILED
+    assert (await rider.send("/stop Broadway"))["text"] == text.FAILED
+
+    while rider.limiter.try_acquire():
+        pass
+    assert (await rider.send("/stop Broadway"))["text"] == text.BUSY
+
+
+async def test_pressing_refresh_twice_is_harmless(
+    rider: Rider, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Telegram refuses to change a message to the same text."""
+    await rider.send("/stop Broadway")
+    rider.telegram.refusal = "Message is not modified: same content"
+
+    await rider.press("SM3")
+
+    assert "Exception" not in caplog.text
+    rider.telegram.refusal = "Chat not found"
+    await rider.press("SM3")
+    assert "Chat not found" in caplog.text

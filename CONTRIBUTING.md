@@ -10,7 +10,7 @@ You need Python 3.14 on Linux, macOS or WSL. Home Assistant does not run directl
 pip install -r requirements-dev.txt
 ruff check .
 ruff format --check .
-mypy custom_components tests
+mypy custom_components mtc_bot tests
 pytest
 ```
 

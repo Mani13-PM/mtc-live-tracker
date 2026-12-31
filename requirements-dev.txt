@@ -1,5 +1,6 @@
 # Use the versions this Home Assistant release is tested with.
 -c https://raw.githubusercontent.com/home-assistant/core/2026.10.4/homeassistant/package_constraints.txt
+-r mtc_bot/requirements.txt
 mypy==2.5.0
 pytest-homeassistant-custom-component==0.13.375
 ruff==0.17.8
