@@ -1,4 +1,6 @@
-"""Tests for the setup screens."""
+"""Tests for the setup and settings screens."""
+
+from typing import Any
 
 from homeassistant.config_entries import SOURCE_USER, ConfigFlowResult
 from homeassistant.core import HomeAssistant
@@ -6,7 +8,7 @@ from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.mtc_live_tracker.const import DOMAIN
-from tests.fakes import FakeReclaim
+from tests.fakes import FakeReclaim, departures_reply, live_bus
 
 FOUND = {
     "places": [
@@ -24,6 +26,12 @@ FOUND = {
         },
     ]
 }
+DATA = {
+    "name": "Broadway",
+    "all_stop_ids": ["SM3", "S00426"],
+    "latitude": 13.08792,
+    "longitude": 80.28382,
+}
 
 
 async def start(hass: HomeAssistant) -> str:
@@ -34,11 +42,17 @@ async def start(hass: HomeAssistant) -> str:
     return form["flow_id"]
 
 
-async def submit(hass: HomeAssistant, flow_id: str, **answers: str) -> ConfigFlowResult:
+async def submit(hass: HomeAssistant, flow_id: str, **answers: Any) -> ConfigFlowResult:
     """Fill in the current screen."""
     result = await hass.config_entries.flow.async_configure(flow_id, answers)
     await hass.async_block_till_done()
     return result
+
+
+async def choose_broadway(hass: HomeAssistant, flow_id: str) -> ConfigFlowResult:
+    """Go through the screens up to the settings."""
+    await submit(hass, flow_id, name="Broadway")
+    return await submit(hass, flow_id, stop="1")
 
 
 async def test_adds_the_chosen_stop_with_all_its_ids(
@@ -48,18 +62,51 @@ async def test_adds_the_chosen_stop_with_all_its_ids(
     reclaim.stops = FOUND
     flow_id = await start(hass)
 
-    choices = await submit(hass, flow_id, name="Broadway")
-    assert choices["step_id"] == "stop"
-    result = await submit(hass, flow_id, stop="1")
+    settings = await choose_broadway(hass, flow_id)
+    assert settings["step_id"] == "settings"
+    result = await submit(hass, flow_id, scan_interval=60)
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "Broadway"
-    assert result["data"] == {
-        "name": "Broadway",
+    assert result["data"] == DATA
+    assert result["options"] == {
+        "routes": [],
         "stop_ids": ["SM3", "S00426"],
-        "latitude": 13.08792,
-        "longitude": 80.28382,
+        "scan_interval": 60,
     }
+
+
+async def test_settings_are_saved_and_applied(
+    hass: HomeAssistant, reclaim: FakeReclaim
+) -> None:
+    """Only the chosen route and stop ID are shown."""
+    reclaim.stops = FOUND
+    reclaim.departures = departures_reply(
+        [
+            live_bus(bus="T0001", route="17D", in_min=1),
+            live_bus(bus="T0002", stop_id="S00426", in_min=2),
+            live_bus(bus="T0003", in_min=3),
+        ]
+    )
+    flow_id = await start(hass)
+    await choose_broadway(hass, flow_id)
+
+    result = await submit(
+        hass, flow_id, routes=[" 42 "], stop_ids=["SM3"], scan_interval=30
+    )
+
+    assert result["title"] == "Broadway 42"
+    assert result["options"] == {
+        "routes": ["42"],
+        "stop_ids": ["SM3"],
+        "scan_interval": 30,
+    }
+    first = hass.states.get("sensor.broadway_42_next_bus_1_eta")
+    second = hass.states.get("sensor.broadway_42_next_bus_2_eta")
+    assert first is not None
+    assert first.attributes["fleet_number"] == "T0003"
+    assert second is not None
+    assert second.state == "unknown"
 
 
 async def test_user_can_search_again_after_a_problem(
@@ -81,15 +128,81 @@ async def test_user_can_search_again_after_a_problem(
     assert result["step_id"] == "stop"
 
 
-async def test_same_stop_cannot_be_added_twice(
+async def test_settings_work_without_route_suggestions(
+    hass: HomeAssistant, reclaim: FakeReclaim
+) -> None:
+    """If the routes cannot be read, the user can still type one."""
+    reclaim.stops = FOUND
+    reclaim.failing = {"departures"}
+    flow_id = await start(hass)
+    await choose_broadway(hass, flow_id)
+
+    result = await submit(hass, flow_id, routes=["21g"], scan_interval=60)
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["options"]["routes"] == ["21G"]
+
+
+async def test_same_stop_can_be_added_again_only_with_other_routes(
     hass: HomeAssistant, reclaim: FakeReclaim, entry: MockConfigEntry
 ) -> None:
-    """A stop that is already set up is refused."""
+    """One stop can serve two commutes, but not the same one twice."""
     reclaim.stops = FOUND
     flow_id = await start(hass)
-    await submit(hass, flow_id, name="Broadway")
-
-    result = await submit(hass, flow_id, stop="1")
-
+    await choose_broadway(hass, flow_id)
+    result = await submit(hass, flow_id, scan_interval=120)
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
+
+    flow_id = await start(hass)
+    await choose_broadway(hass, flow_id)
+    result = await submit(hass, flow_id, routes=["42"], scan_interval=60)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_settings_can_be_changed_later(
+    hass: HomeAssistant, reclaim: FakeReclaim, entry: MockConfigEntry
+) -> None:
+    """New settings apply at once, without a restart."""
+    reclaim.departures = departures_reply(
+        [live_bus(bus="T0001", route="17D"), live_bus(bus="T0002", in_min=20)]
+    )
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    form = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        form["flow_id"], {"routes": ["42"], "stop_ids": ["SM3"], "scan_interval": 90}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options == {
+        "routes": ["42"],
+        "stop_ids": ["SM3"],
+        "scan_interval": 90,
+    }
+    first = hass.states.get("sensor.broadway_next_bus_1_eta")
+    assert first is not None
+    assert first.attributes["fleet_number"] == "T0002"
+
+
+async def test_stop_can_be_replaced_and_keeps_its_entities(
+    hass: HomeAssistant, reclaim: FakeReclaim, entry: MockConfigEntry
+) -> None:
+    """Moving house does not break automations."""
+    reclaim.stops = FOUND
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    entities_before = hass.states.async_entity_ids()
+
+    form = await entry.start_reconfigure_flow(hass)
+    await submit(hass, form["flow_id"], name="Broadway")
+    await submit(hass, form["flow_id"], stop="0")
+    result = await submit(hass, form["flow_id"], scan_interval=60)
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.title == "Broadway Theatre"
+    assert entry.options["stop_ids"] == ["SM0975ab27"]
+    assert hass.states.async_entity_ids() == entities_before

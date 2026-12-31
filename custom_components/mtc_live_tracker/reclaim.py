@@ -4,7 +4,7 @@ This module does not depend on Home Assistant.
 """
 
 import asyncio
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
@@ -113,18 +113,19 @@ class ReclaimClient:
         data = await self._get(f"{API_URL}/stops", {"system": "mtc", "q": name})
         return _parse(_stops, data)
 
-    async def departures(self, stop: Stop) -> Departures:
-        """Return the live and scheduled departures from a stop."""
-        data = await self._get(
-            f"{API_URL}/departures",
-            {
-                "system": "mtc",
-                "stop": f"{stop.latitude},{stop.longitude}",
-                "window_min": str(TIMETABLE_MINUTES),
-                "limit": str(MAX_RESULTS),
-            },
-        )
-        return _parse(lambda reply: _departures(reply, stop, self._now()), data)
+    async def departures(self, stop: Stop, routes: Collection[str] = ()) -> Departures:
+        """Return a stop's live and scheduled departures, on some routes or on all."""
+        params = {
+            "system": "mtc",
+            "stop": f"{stop.latitude},{stop.longitude}",
+            "window_min": str(TIMETABLE_MINUTES),
+            "limit": str(MAX_RESULTS),
+        }
+        if len(routes) == 1:
+            # The busiest stops have more buses than Reclaim lists in one reply.
+            params["route"] = next(iter(routes))
+        data = await self._get(f"{API_URL}/departures", params)
+        return _parse(lambda reply: _departures(reply, stop, routes, self._now()), data)
 
     async def bus_position(self, fleet_number: str) -> BusPosition | None:
         """Return where a bus is, or None if Reclaim does not list it."""
@@ -201,7 +202,12 @@ def _stops(data: Mapping[str, Any]) -> list[Stop]:
     ]
 
 
-def _departures(data: Mapping[str, Any], stop: Stop, now: datetime) -> Departures:
+def _departures(
+    data: Mapping[str, Any], stop: Stop, routes: Collection[str], now: datetime
+) -> Departures:
+    def wanted(route: str) -> bool:
+        return not routes or route.upper() in routes
+
     live = [
         LiveBus(
             fleet_number=bus["bus"],
@@ -214,7 +220,9 @@ def _departures(data: Mapping[str, Any], stop: Stop, now: datetime) -> Departure
             delay_minutes=bus.get("delay_min"),
         )
         for bus in data["live"]["buses"]
-        if bus["stop_id"] in stop.stop_ids and bus["in_min"] >= 0
+        if bus["stop_id"] in stop.stop_ids
+        and bus["in_min"] >= 0
+        and wanted(bus["route"])
     ]
     timetable = data["timetable"]
     # The departure list is cut short at busy stops, but every route has its first.
@@ -227,6 +235,7 @@ def _departures(data: Mapping[str, Any], stop: Stop, now: datetime) -> Departure
             departs_at=_nearest(clock, now),
         )
         for row, clock in times
+        if wanted(row["route"])
     }
     this_minute = now.replace(second=0, microsecond=0)
     return Departures(

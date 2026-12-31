@@ -1,18 +1,32 @@
 {
   "config": {
     "abort": {
-      "already_configured": "This stop is already added."
+      "already_configured": "This stop is already added with the same routes.",
+      "reconfigure_successful": "The stop was changed."
     },
     "error": {
       "cannot_connect": "Could not get stops from Reclaim. Try again in a minute.",
       "no_stops": "No MTC stop matches that name. Try another spelling."
     },
     "step": {
+      "settings": {
+        "data": {
+          "routes": "Routes",
+          "stop_ids": "Stop IDs",
+          "scan_interval": "Refresh every"
+        },
+        "data_description": {
+          "routes": "Leave empty for every route. Only exact matches are shown, so 51 does not include 51A.",
+          "stop_ids": "Remove any you do not use, such as the one across the road.",
+          "scan_interval": "Buses report about every 3 minutes, so refreshing faster than every 60 seconds rarely helps."
+        },
+        "title": "Settings for this stop"
+      },
       "stop": {
         "data": {
           "stop": "Stop"
         },
-        "description": "The codes in brackets are MTC's stop IDs. One stop can have several, and all of them are included.",
+        "description": "The codes in brackets are MTC's stop IDs. One stop can have several.",
         "title": "Choose your stop"
       },
       "user": {
@@ -38,6 +52,23 @@
     "sensor": {
       "next_bus_eta": {
         "name": "Next bus {slot} ETA"
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "routes": "Routes",
+          "stop_ids": "Stop IDs",
+          "scan_interval": "Refresh every"
+        },
+        "data_description": {
+          "routes": "Leave empty for every route. Only exact matches are shown, so 51 does not include 51A.",
+          "stop_ids": "Remove any you do not use, such as the one across the road.",
+          "scan_interval": "Buses report about every 3 minutes, so refreshing faster than every 60 seconds rarely helps."
+        },
+        "title": "Settings for this stop"
       }
     }
   }
