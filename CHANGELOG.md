@@ -7,4 +7,7 @@
 - Add a stop by name, with ETA sensors for its next three live buses
 - Bus locations with GPS age, and a "Live data" sensor that reports outages
 - Settings for routes, stop IDs and refresh interval, which can be changed later
-- Correct destinations, and no buses that end their trip at the stop
+- Destinations from Reclaim's route list, and no buses that end their trip at the stop
+- A "Going to" setting that shows only buses that stop where you are going
+- A ready-made alert for when a bus is close
+- A setup guide
