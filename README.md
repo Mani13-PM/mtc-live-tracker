@@ -62,7 +62,18 @@ To change the settings later, open the stop under **Settings** > **Devices & ser
 
 Bus 1 is always the next to arrive. Once it has passed, the others move up.
 
-To see the buses on a map, open **Map** in the menu and select the **Devices** tab. Each marker shows its route number, in the colour of its bus type:
+Speeds are **estimates**. MTC does not send them, so `estimated_speed_kmh` is the average between the bus's last two GPS reports, which are usually about 3 minutes apart. It is not how fast the bus is going right now.
+
+## See your buses on a dashboard
+
+This card shows a map, your next buses with their estimated speeds, and what each colour means. It finds your stops by itself.
+
+1. Go to **Settings** > **Dashboards**, select **Add dashboard** > **New dashboard from scratch**, and give it a name.
+2. Open the dashboard and select the pencil in the upper-right corner.
+3. Select **Add card**, then **Manual**.
+4. Replace the text there with everything in [next_buses.yaml](dashboards/next_buses.yaml), then select **Save**.
+
+Buses also appear on Home Assistant's own **Map** page, under **Devices**, but that page cannot show a legend or speeds. There, select a marker, then the three dots and **Details** to see the rest.
 
 | Colour | Bus type |
 |---|---|
@@ -76,9 +87,7 @@ To see the buses on a map, open **Map** in the menu and select the **Devices** t
 | Gold | Premium |
 | Blue | Not known |
 
-These are the colours of [Reclaim's map](https://mtc.reclaimchennai.city/), except blue. Select a marker to see the bus's **estimated** speed, `estimated_speed_kmh`. MTC does not send speeds, so this is the average between the bus's last two GPS reports, which are usually about 3 minutes apart. It is not how fast the bus is going right now.
-
-To keep only your buses in view, add a [map card](https://www.home-assistant.io/dashboards/map/) to a dashboard and choose the three location entities.
+These are the colours of [Reclaim's map](https://mtc.reclaimchennai.city/), except blue.
 
 ## Get an alert when your bus is close
 
