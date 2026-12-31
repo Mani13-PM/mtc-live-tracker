@@ -1,6 +1,7 @@
 """Made-up Reclaim replies and a fake web session."""
 
 import asyncio
+import json
 from datetime import datetime
 from typing import Any, Self
 
@@ -60,11 +61,11 @@ class FakeResponse:
     async def __aexit__(self, *_: object) -> None:
         """Close the reply."""
 
-    async def json(self) -> Any:
-        """Return the body, or fail like invalid JSON does."""
-        if isinstance(self.body, ValueError):
-            raise self.body
-        return self.body
+    async def read(self) -> bytes:
+        """Return the body as it is sent."""
+        if isinstance(self.body, bytes):
+            return self.body
+        return json.dumps(self.body).encode()
 
 
 class FakeSession:
@@ -91,9 +92,34 @@ def position_reply(fleet_number: str, **changes: Any) -> dict[str, Any]:
         "lat": 13.1,
         "lon": 80.2,
         "fix_age_s": 90,
-        "trip_id": f"TRIP-{fleet_number}",
+        "trip_id": "100-O-UP-1",
     }
     return {"buses": [bus | changes]}
+
+
+def trip_updates_reply(trips: dict[str, list[str]]) -> dict[str, Any]:
+    """Return the live feed, given the stops ahead on each trip."""
+    return {
+        "entity": [
+            {
+                "tripUpdate": {
+                    "trip": {"tripId": trip_id},
+                    "stopTimeUpdate": [{"stopId": stop_id} for stop_id in stop_ids],
+                }
+            }
+            for trip_id, stop_ids in trips.items()
+        ]
+    }
+
+
+def route_reply(ends: list[tuple[str, str]]) -> dict[str, Any]:
+    """Return a route, given the stop ID and name of the end of each direction."""
+    return {
+        "directions": [
+            {"stops": [{"id": "FIRST", "name": "First"}, {"id": stop_id, "name": name}]}
+            for stop_id, name in ends
+        ]
+    }
 
 
 class FakeReclaim(FakeSession):
@@ -108,6 +134,10 @@ class FakeReclaim(FakeSession):
         self.feed_ok = True
         self.feed_updated_at = NOW
         self.failing: set[str] = set()
+        self.nearby: list[dict[str, Any]] = []
+        self.last_stops: dict[str, list[str]] = {}
+        self.route_ends: dict[str, list[tuple[str, str]]] = {}
+        self.timetable = "2026-12-27"
 
     def get(self, url: str, **options: Any) -> FakeResponse:
         """Return the reply for this address."""
@@ -120,10 +150,21 @@ class FakeReclaim(FakeSession):
         if page == "departures":
             return FakeResponse(self.departures)
         if page == "buses":
+            if "lat" in options["params"]:
+                return FakeResponse({"buses": self.nearby})
             fleet_number = options["params"]["bus"]
             return FakeResponse(
                 self.positions.get(fleet_number, position_reply(fleet_number))
             )
+        if page == "trip_updates.json":
+            return FakeResponse(trip_updates_reply(self.last_stops))
+        if page == "route":
+            ends = self.route_ends.get(options["params"]["route"], [])
+            return FakeResponse(route_reply(ends))
         return FakeResponse(
-            {"ok": self.feed_ok, "input_time": self.feed_updated_at.timestamp()}
+            {
+                "ok": self.feed_ok,
+                "input_time": self.feed_updated_at.timestamp(),
+                "static_feed_version": self.timetable,
+            }
         )

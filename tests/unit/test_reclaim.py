@@ -16,6 +16,7 @@ from custom_components.mtc_live_tracker.reclaim import (
     ReclaimClient,
     ReclaimError,
     RequestDeferredError,
+    TripEnd,
 )
 from tests.fakes import (
     BROADWAY,
@@ -24,6 +25,9 @@ from tests.fakes import (
     FakeSession,
     departures_reply,
     live_bus,
+    position_reply,
+    route_reply,
+    trip_updates_reply,
 )
 
 
@@ -58,7 +62,6 @@ async def test_departures_reads_a_live_bus() -> None:
     assert bus.fleet_number == "T0001"
     assert bus.plate == "TN00XX0001"
     assert bus.route == "42"
-    assert bus.destination == "Periyar Nagar B.T."
     assert bus.stop_id == "SM3"
     assert bus.arrives_at == datetime(2026, 12, 31, 6, 55, tzinfo=INDIA)
     assert bus.minutes == 8
@@ -202,6 +205,46 @@ async def test_bus_position_turns_age_into_a_time() -> None:
     assert position.trip_id == "TRIP-1"
 
 
+async def test_positions_near_a_stop() -> None:
+    """One request gives the position of every bus around."""
+    buses = [
+        *position_reply("T0001")["buses"],
+        *position_reply("T0002", trip_id="7-O-UP-2")["buses"],
+    ]
+    client = make_client(FakeSession(FakeResponse({"buses": buses})))
+
+    positions = await client.positions_near(BROADWAY)
+
+    assert set(positions) == {"T0001", "T0002"}
+    assert positions["T0002"].trip_id == "7-O-UP-2"
+
+
+async def test_last_stops_ignores_lists_that_may_be_cut_short() -> None:
+    """The feed stops at 25 stops ahead, which is not where the bus ends."""
+    reply = trip_updates_reply(
+        {
+            "100-O-UP-1": ["S1", "S2"],
+            "200-O-UP-1": [f"S{number}" for number in range(25)],
+            "300-O-UP-1": [],
+            "new-M1-T0001-20261231": ["S1", "S2"],
+        }
+    )
+    client = make_client(FakeSession(FakeResponse(reply)))
+
+    assert await client.last_stops() == {"100-O-UP": "S2"}
+
+
+async def test_route_ends() -> None:
+    """Each direction of a route has its own end."""
+    reply = route_reply([("S1", "Guindy"), ("S2", "Velachery")])
+    client = make_client(FakeSession(FakeResponse(reply)))
+
+    assert await client.route_ends("119") == {
+        "S1": TripEnd(stop_id="S1", name="Guindy"),
+        "S2": TripEnd(stop_id="S2", name="Velachery"),
+    }
+
+
 async def test_unknown_bus_has_no_position() -> None:
     """A bus Reclaim does not list gives None."""
     client = make_client(FakeSession(FakeResponse({"buses": []})))
@@ -212,13 +255,18 @@ async def test_unknown_bus_has_no_position() -> None:
 async def test_feed_status() -> None:
     """The feed's health and last update are read."""
     client = make_client(
-        FakeSession(FakeResponse({"ok": False, "input_time": 1798679839}))
+        FakeSession(
+            FakeResponse(
+                {"ok": False, "input_time": 1798679839, "static_feed_version": "v7"}
+            )
+        )
     )
 
     status = await client.feed_status()
 
     assert not status.ok
     assert status.updated_at == datetime.fromtimestamp(1798679839, UTC)
+    assert status.timetable == "v7"
 
 
 async def test_stops_share_answers_for_two_minutes() -> None:
@@ -242,7 +290,7 @@ async def test_stops_share_answers_for_two_minutes() -> None:
     [
         ClientConnectionError(),
         TimeoutError(),
-        FakeResponse(ValueError("not JSON")),
+        FakeResponse(b"not JSON"),
         FakeResponse(["not", "an", "object"]),
         FakeResponse({"unexpected": True}),
         FakeResponse({"error": "bad stop"}, status=400),

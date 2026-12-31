@@ -55,6 +55,8 @@ async def test_shows_live_buses_and_leaves_spare_slots_unknown(
     reclaim.departures = departures_reply(
         [live_bus(), live_bus(bus="T0002", route="17D", in_min=15)]
     )
+    reclaim.last_stops = {"100-O-UP-9": ["S1", "S2"]}
+    reclaim.route_ends = {"42": [("S2", "Periyar Nagar B.T.")]}
 
     await set_up(hass, entry)
 
@@ -84,13 +86,45 @@ async def test_shows_live_buses_and_leaves_spare_slots_unknown(
         "destination": "Periyar Nagar B.T.",
         "fleet_number": "T0001",
         "plate": "TN00XX0001",
-        "trip_id": "TRIP-T0001",
+        "trip_id": "100-O-UP-1",
         "stop_id": "SM3",
         "predicted_time": datetime(2026, 12, 31, 6, 55, tzinfo=INDIA),
         "delay_minutes": 2,
         "gps_age_minutes": 2,
         "stale": False,
     }
+
+
+async def test_leaves_out_buses_that_end_at_the_stop(
+    hass: HomeAssistant,
+    reclaim: FakeReclaim,
+    entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Nobody can board a bus that finishes here, even if Reclaim lists it."""
+    reclaim.departures = departures_reply(
+        [live_bus(bus="ENDS"), live_bus(bus="GOES", in_min=9), live_bus(bus="NEW")]
+    )
+    reclaim.nearby = [
+        *position_reply("ENDS", trip_id="200-O-DOWN-1")["buses"],
+        *position_reply("GOES", trip_id="100-O-UP-1")["buses"],
+        *position_reply("NEW", trip_id="new-M1-NEW-20261231")["buses"],
+    ]
+    reclaim.last_stops = {
+        "200-O-DOWN-5": ["S1", "S00426"],
+        "100-O-UP-5": ["SM3", "S2"],
+    }
+    reclaim.route_ends = {"42": [("S00426", "Broadway"), ("S2", "Periyar Nagar B.T.")]}
+
+    await set_up(hass, entry)
+
+    shown = [state(hass, name).attributes for name in ETAS]
+    assert [item.get("fleet_number") for item in shown] == ["NEW", "GOES", None]
+    assert [item.get("destination") for item in shown] == [
+        None,
+        "Periyar Nagar B.T.",
+        None,
+    ]
 
 
 async def test_location_can_be_shown_on_a_map(
@@ -228,20 +262,22 @@ async def test_waiting_for_the_request_cap_is_not_an_outage(
     assert state(hass, ETAS[0]).state == "8"
 
 
-async def test_one_stop_sends_about_three_requests_a_minute(
+async def test_one_stop_sends_about_two_requests_a_minute(
     hass: HomeAssistant,
     reclaim: FakeReclaim,
     entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Positions and feed health are asked for less often than departures."""
-    reclaim.departures = departures_reply([live_bus(bus=f"T000{n}") for n in range(5)])
+    fleet = [f"T000{n}" for n in range(5)]
+    reclaim.departures = departures_reply([live_bus(bus=bus) for bus in fleet])
+    reclaim.nearby = [position_reply(bus)["buses"][0] for bus in fleet]
     await set_up(hass, entry)
     reclaim.requests.clear()
 
     await refresh(hass, freezer, times=10)
 
-    assert len(reclaim.requests) <= 30
+    assert len(reclaim.requests) <= 22
     assert MAX_REQUESTS == 30
 
 
