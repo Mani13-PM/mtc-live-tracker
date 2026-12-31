@@ -45,7 +45,7 @@ class NextBusSensor(NextBusEntity, SensorEntity):
         if attributes is None or (item := self.next_bus) is None:
             return None
         return attributes | {
-            "destination": item.bus.destination,
+            "destination": item.end.name if item.end else None,
             "plate": item.bus.plate,
             "trip_id": item.position.trip_id if item.position else None,
             "stop_id": item.bus.stop_id,

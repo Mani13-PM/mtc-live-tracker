@@ -12,7 +12,6 @@ BUS = LiveBus(
     fleet_number="T0001",
     plate=None,
     route="42",
-    destination="Periyar Nagar B.T.",
     stop_id="SM3",
     arrives_at=NOW + timedelta(minutes=8),
     minutes=8,
@@ -32,7 +31,7 @@ def test_position_is_stale_after_ten_minutes(seconds: int, stale: bool) -> None:
         fixed_at=NOW - timedelta(seconds=seconds),
         trip_id=None,
     )
-    item = NextBus(bus=BUS, position=position)
+    item = NextBus(bus=BUS, position=position, end=None)
 
     assert item.is_stale(NOW) is stale
     assert item.gps_age(NOW) == timedelta(seconds=max(seconds, 0))
@@ -40,7 +39,7 @@ def test_position_is_stale_after_ten_minutes(seconds: int, stale: bool) -> None:
 
 def test_bus_without_a_position_has_no_age() -> None:
     """An unknown position is neither fresh nor stale."""
-    item = NextBus(bus=BUS, position=None)
+    item = NextBus(bus=BUS, position=None, end=None)
 
     assert item.gps_age(NOW) is None
     assert item.is_stale(NOW) is None
@@ -54,6 +53,8 @@ def test_feed_is_live_only_when_healthy_and_current(
     ok: bool, seconds: int, live: bool
 ) -> None:
     """A fault or a feed older than five minutes means no live data."""
-    feed = FeedStatus(ok=ok, updated_at=NOW - timedelta(seconds=seconds))
+    feed = FeedStatus(
+        ok=ok, updated_at=NOW - timedelta(seconds=seconds), timetable="v1"
+    )
 
     assert Board(next_buses=(), feed=feed).is_live(NOW) is live
