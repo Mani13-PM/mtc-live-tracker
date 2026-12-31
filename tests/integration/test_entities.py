@@ -1,6 +1,7 @@
 """Tests for the entities of one stop."""
 
 from datetime import datetime, timedelta
+from urllib.parse import unquote
 
 import pytest
 from freezegun.api import FrozenDateTimeFactory
@@ -230,6 +231,10 @@ async def test_location_can_be_shown_on_a_map(
     assert location["fleet_number"] == "T0001"
     assert location["gps_age_minutes"] == 11
     assert location["stale"] is True
+    kind, _, picture = location["entity_picture"].partition(",")
+    assert kind == "data:image/svg+xml"
+    assert ">42</text>" in unquote(picture)
+    assert not set(picture) & set(" \"'()<>")
 
 
 async def test_buses_move_up_without_adding_entities(
