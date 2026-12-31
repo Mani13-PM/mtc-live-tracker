@@ -1,1 +1,1 @@
-"""Lets the tests find this folder ahead of the test kit's own copy."""
+"""Makes this a regular package, so the test kit's own copy cannot replace it."""
