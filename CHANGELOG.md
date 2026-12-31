@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-beta.1
 
 - Project structure and automatic checks
 - Reclaim client with a limit of 30 requests a minute
@@ -12,4 +12,4 @@
 - A ready-made alert for when a bus is close
 - A setup guide
 - Route numbers on map markers, in the colour of the bus type
-- Estimated speed of each bus
+- Estimated speed of each bus, averaged between its last two GPS reports

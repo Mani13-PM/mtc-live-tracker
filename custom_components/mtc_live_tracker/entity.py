@@ -68,7 +68,7 @@ class NextBusEntity(MtcEntity):
             "route": item.bus.route,
             "bus_type": item.bus_type.label if item.bus_type else None,
             "fleet_number": item.bus.fleet_number,
-            "speed_kmh": None if stale else item.speed_kmh,
+            "estimated_speed_kmh": None if stale else item.speed_kmh,
             "gps_age_minutes": None if age is None else round(age.total_seconds() / 60),
             "stale": stale,
         }

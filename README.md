@@ -2,7 +2,7 @@
 
 See the next live MTC buses at your stop in [Home Assistant](https://www.home-assistant.io/), and get an alert when your bus is close. It needs no server or account of its own.
 
-> **Not released yet.** The steps below install a test version, which can change without notice.
+> **This is a beta.** It can still change, and some things are not proven yet. See [what to expect from the beta](#what-to-expect-from-the-beta).
 
 ## What you get
 
@@ -56,7 +56,7 @@ To change the settings later, open the stop under **Settings** > **Devices & ser
 
 | Entity | What it shows |
 |---|---|
-| Next bus 1, 2 and 3 ETA | Minutes until the bus arrives, with its route, destination, number plate, bus type, speed, delay and GPS age |
+| Next bus 1, 2 and 3 ETA | Minutes until the bus arrives, with its route, destination, number plate, bus type, estimated speed, delay and GPS age |
 | Next bus 1, 2 and 3 location | The last GPS position of the same bus |
 | Live data | Whether live MTC data is working |
 
@@ -76,7 +76,7 @@ To see the buses on a map, open **Map** in the menu and select the **Devices** t
 | Gold | Premium |
 | Blue | Not known |
 
-These are the colours of [Reclaim's map](https://mtc.reclaimchennai.city/), except blue. Select a marker to see the bus's speed. MTC does not send speeds, so this is an estimate: the average between the bus's last two GPS reports, which are usually about 3 minutes apart.
+These are the colours of [Reclaim's map](https://mtc.reclaimchennai.city/), except blue. Select a marker to see the bus's **estimated** speed, `estimated_speed_kmh`. MTC does not send speeds, so this is the average between the bus's last two GPS reports, which are usually about 3 minutes apart. It is not how fast the bus is going right now.
 
 To keep only your buses in view, add a [map card](https://www.home-assistant.io/dashboards/map/) to a dashboard and choose the three location entities.
 
@@ -129,6 +129,13 @@ actions:
       message: Live MTC bus data is down. Arrival times are not shown.
 ```
 
+## What to expect from the beta
+
+- **Arrival times are estimates.** In a check on one morning, 85% of buses expected in 10 minutes came within 3 minutes of that time. At 20 minutes, it was 80%. Other days and stops can differ.
+- **Speeds are estimates.** They are averages over the last few minutes, not live readings.
+- **Phone alerts are not tested yet.** The alert inside Home Assistant has worked in a real trial.
+- **Running for several days is not tested yet.** If it stops updating, please [open an issue](https://github.com/Mani13-PM/mtc-live-tracker/issues).
+
 ## If something looks wrong
 
 | What you see | Why |
@@ -136,6 +143,7 @@ actions:
 | An ETA is "Unknown" | Fewer than three live buses match your settings. |
 | ETAs are "Unavailable" and Live data is off | Reclaim or the MTC feed is down. It recovers by itself. |
 | `stale` is true | The bus has not reported its position for over 10 minutes. It may be waiting at a terminus. |
+| `estimated_speed_kmh` is empty | It needs two recent GPS reports from the bus, so it can take a few minutes. |
 | A bus has no destination | Reclaim does not know its trip. It is still shown, even with "Going to" set. |
 | A bus you can see on the road is missing | Not every bus sends its position, or Reclaim could not match it to a route. |
 | No alerts just after saving or restarting | The alert can wait up to 5 minutes before it starts again. |

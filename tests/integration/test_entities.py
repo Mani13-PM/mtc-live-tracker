@@ -90,7 +90,7 @@ async def test_shows_live_buses_and_leaves_spare_slots_unknown(
             "gps_age_minutes",
             "stale",
             "bus_type",
-            "speed_kmh",
+            "estimated_speed_kmh",
         )
     } == {
         "route": "42",
@@ -104,7 +104,7 @@ async def test_shows_live_buses_and_leaves_spare_slots_unknown(
         "gps_age_minutes": 2,
         "stale": False,
         "bus_type": "Ordinary",
-        "speed_kmh": None,
+        "estimated_speed_kmh": None,
     }
 
 
@@ -258,7 +258,8 @@ async def test_shows_the_type_and_speed_of_a_bus(
 
     location = state(hass, LOCATIONS[0]).attributes
     assert location["bus_type"] == "Deluxe"
-    assert location["speed_kmh"] == state(hass, ETAS[0]).attributes["speed_kmh"] == 13
+    assert location["estimated_speed_kmh"] == 13
+    assert state(hass, ETAS[0]).attributes["estimated_speed_kmh"] == 13
     assert 'fill="#e8772e"' in unquote(location["entity_picture"])
 
 
