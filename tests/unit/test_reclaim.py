@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import cast
@@ -25,6 +26,7 @@ from tests.fakes import (
     FakeResponse,
     FakeSession,
     departures_reply,
+    fleet_reply,
     live_bus,
     position_reply,
     route_list_reply,
@@ -186,23 +188,26 @@ async def test_clock_times_near_midnight_get_the_right_day(
     assert bus.arrives_at == expected
 
 
-async def test_bus_position_turns_age_into_a_time() -> None:
-    """The time of the GPS fix is worked out from its age."""
-    bus = {
-        "bus": "T0001",
-        "lat": 13.1,
-        "lon": 80.2,
-        "fix_age_s": 90,
-        "trip_id": "TRIP-1",
-    }
-    client = make_client(FakeSession(FakeResponse({"buses": [bus]})))
+async def test_fleet_positions() -> None:
+    """The whole-fleet feed gives the same details as the nearby one."""
+    buses = position_reply("T0001")["buses"]
+    client = make_client(
+        FakeSession(FakeResponse({"buses": buses}), FakeResponse(fleet_reply(buses)))
+    )
 
-    position = await client.bus_position("T0001")
+    nearby = await client.positions_near(BROADWAY)
 
-    assert position is not None
-    assert (position.latitude, position.longitude) == (13.1, 80.2)
-    assert position.fixed_at == NOW - timedelta(seconds=90)
-    assert position.trip_id == "TRIP-1"
+    assert await client.fleet_positions() == nearby
+    assert nearby["T0001"].fixed_at == NOW - timedelta(seconds=90)
+
+
+async def test_buses_off_duty_have_no_trip() -> None:
+    """Some buses in the fleet feed are not on a trip."""
+    reply = fleet_reply(position_reply("T0001")["buses"])
+    del reply["entity"][0]["vehicle"]["trip"]
+    client = make_client(FakeSession(FakeResponse(reply)))
+
+    assert (await client.fleet_positions())["T0001"].trip_id is None
 
 
 async def test_positions_near_a_stop() -> None:
@@ -260,11 +265,29 @@ def test_end_must_match_the_stop_by_name_and_place(
     assert BROADWAY.is_end_of(end) is ends_here
 
 
-async def test_unknown_bus_has_no_position() -> None:
-    """A bus Reclaim does not list gives None."""
-    client = make_client(FakeSession(FakeResponse({"buses": []})))
+async def test_destinations_leave_out_buses_that_do_not_call_or_end_here() -> None:
+    """Only the last stops of buses the user can board are offered."""
+    reply = route_list_reply(
+        {
+            "1": ("Guindy", 13.0092, 80.2110),
+            "2": ("Adyar B.T.", 13.0067, 80.2530),
+            "3": ("Broadway", BROADWAY.latitude, BROADWAY.longitude),
+            "4": ("Velachery", 12.9761, 80.2212),
+        }
+    )
+    reply["4"]["d"][0]["s"][0] = ["c3", "Broadway", 13.2, 80.3]
+    client = make_client(FakeSession(FakeResponse(reply)))
 
-    assert await client.bus_position("T0001") is None
+    assert await client.destinations_from(BROADWAY) == ["Adyar B.T.", "Guindy"]
+
+
+async def test_destinations_match_by_place_if_the_name_is_shortened() -> None:
+    """Reclaim's search and route list name a few stops differently."""
+    reply = route_list_reply({"1": ("Guindy", 13.0092, 80.2110)})
+    client = make_client(FakeSession(FakeResponse(reply)))
+    shortened = replace(BROADWAY, name="Broad")
+
+    assert await client.destinations_from(shortened) == ["Guindy"]
 
 
 async def test_feed_status() -> None:
@@ -280,18 +303,20 @@ async def test_feed_status() -> None:
 
 
 async def test_stops_share_answers_for_two_minutes() -> None:
-    """Simultaneous and repeated questions about one bus send one request."""
+    """Simultaneous and repeated questions send one request."""
     now = NOW
     session = FakeSession(FakeResponse({"buses": []}), FakeResponse({"buses": []}))
     client = ReclaimClient(cast(ClientSession, session), now=lambda: now)
 
-    await asyncio.gather(client.bus_position("T0001"), client.bus_position("T0001"))
+    await asyncio.gather(
+        client.positions_near(BROADWAY), client.positions_near(BROADWAY)
+    )
     now += timedelta(seconds=119)
-    await client.bus_position("T0001")
+    await client.positions_near(BROADWAY)
     assert len(session.requests) == 1
 
     now += timedelta(seconds=1)
-    await client.bus_position("T0001")
+    await client.positions_near(BROADWAY)
     assert len(session.requests) == 2
 
 

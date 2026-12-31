@@ -71,6 +71,7 @@ async def test_adds_the_chosen_stop_with_all_its_ids(
     assert result["data"] == DATA
     assert result["options"] == {
         "routes": [],
+        "destinations": [],
         "stop_ids": ["SM3", "S00426"],
         "scan_interval": 60,
     }
@@ -98,6 +99,7 @@ async def test_settings_are_saved_and_applied(
     assert result["title"] == "Broadway 42"
     assert result["options"] == {
         "routes": ["42"],
+        "destinations": [],
         "stop_ids": ["SM3"],
         "scan_interval": 30,
     }
@@ -107,6 +109,48 @@ async def test_settings_are_saved_and_applied(
     assert first.attributes["fleet_number"] == "T0003"
     assert second is not None
     assert second.state == "unknown"
+
+
+async def test_destination_is_chosen_from_a_list(
+    hass: HomeAssistant, reclaim: FakeReclaim, entry: MockConfigEntry
+) -> None:
+    """One stop can be added once for each direction of a commute."""
+    reclaim.stops = FOUND
+    reclaim.trip_ends = {
+        "1": ("Guindy", 13.0092, 80.2110),
+        "2": ("Adyar B.T.", 13.0067, 80.2530),
+        "3": ("Broadway", 13.08792, 80.28382),
+    }
+    flow_id = await start(hass)
+    settings = await choose_broadway(hass, flow_id)
+    assert settings["data_schema"] is not None
+    field = settings["data_schema"].schema["destinations"]
+    assert field.config["options"] == ["Adyar B.T.", "Guindy"]
+
+    result = await submit(hass, flow_id, destinations=["Guindy"], scan_interval=60)
+
+    assert result["title"] == "Broadway to Guindy"
+    assert result["options"]["destinations"] == ["Guindy"]
+
+
+async def test_chosen_destination_survives_a_missing_route_list(
+    hass: HomeAssistant, reclaim: FakeReclaim, entry: MockConfigEntry
+) -> None:
+    """Changing another setting does not lose the destination."""
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, "destinations": ["Guindy"]}
+    )
+    reclaim.failing = {"route_stops.json"}
+    await hass.config_entries.async_setup(entry.entry_id)
+    form = await hass.config_entries.options.async_init(entry.entry_id)
+
+    result = await hass.config_entries.options.async_configure(
+        form["flow_id"], {"destinations": ["Guindy"], "scan_interval": 90}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options["destinations"] == ["Guindy"]
 
 
 async def test_user_can_search_again_after_a_problem(
@@ -179,6 +223,7 @@ async def test_settings_can_be_changed_later(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.options == {
         "routes": ["42"],
+        "destinations": [],
         "stop_ids": ["SM3"],
         "scan_interval": 90,
     }

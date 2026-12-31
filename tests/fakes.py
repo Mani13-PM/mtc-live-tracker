@@ -97,10 +97,28 @@ def position_reply(fleet_number: str, **changes: Any) -> dict[str, Any]:
     return {"buses": [bus | changes]}
 
 
-def route_list_reply(ends: dict[str, tuple[str, float, float]]) -> dict[str, Any]:
-    """Return the route list, given the name and place of each journey's last stop."""
+def fleet_reply(buses: list[dict[str, Any]]) -> dict[str, Any]:
+    """Return the whole-fleet feed, given buses as the other reply lists them."""
     return {
-        journey: {"sn": "42", "d": [{"s": [["a1", "First", 13.0, 80.0], ["b2", *end]]}]}
+        "entity": [
+            {
+                "vehicle": {
+                    "vehicle": {"id": bus["bus"]},
+                    "position": {"latitude": bus["lat"], "longitude": bus["lon"]},
+                    "timestamp": str(int(NOW.timestamp()) - bus["fix_age_s"]),
+                    "trip": {"tripId": bus["trip_id"]},
+                }
+            }
+            for bus in buses
+        ]
+    }
+
+
+def route_list_reply(ends: dict[str, tuple[str, float, float]]) -> dict[str, Any]:
+    """Return the route list: every journey calls at Broadway, then ends."""
+    first = ["a1", BROADWAY.name, BROADWAY.latitude, BROADWAY.longitude]
+    return {
+        journey: {"sn": "42", "d": [{"s": [first, ["b2", *end]]}]}
         for journey, end in ends.items()
     }
 
@@ -113,7 +131,9 @@ class FakeReclaim(FakeSession):
         super().__init__()
         self.stops: dict[str, Any] = {"places": []}
         self.departures = departures_reply([])
-        self.positions: dict[str, dict[str, Any]] = {}
+        self.fleet = [
+            bus for n in range(10) for bus in position_reply(f"T000{n}")["buses"]
+        ]
         self.feed_ok = True
         self.feed_updated_at = NOW
         self.failing: set[str] = set()
@@ -131,12 +151,9 @@ class FakeReclaim(FakeSession):
         if page == "departures":
             return FakeResponse(self.departures)
         if page == "buses":
-            if "lat" in options["params"]:
-                return FakeResponse({"buses": self.nearby})
-            fleet_number = options["params"]["bus"]
-            return FakeResponse(
-                self.positions.get(fleet_number, position_reply(fleet_number))
-            )
+            return FakeResponse({"buses": self.nearby})
+        if page == "vehicle_positions.json":
+            return FakeResponse(fleet_reply(self.fleet))
         if page == "route_stops.json":
             return FakeResponse(route_list_reply(self.trip_ends))
         return FakeResponse(

@@ -16,11 +16,13 @@ async def test_reclaim_format() -> None:
         departures = await client.departures(velachery)
         assert departures.scheduled
         assert departures.live
-        assert await client.bus_position(departures.live[0].fleet_number)
+        fleet = await client.fleet_positions()
+        assert any(bus.fleet_number in fleet for bus in departures.live)
 
         nearby = await client.positions_near(velachery)
         trips = [bus.trip_id for bus in nearby.values() if bus.trip_id]
         ends = await client.trip_ends()
+        assert await client.destinations_from(velachery)
         known = sum(journey_of(trip) in ends for trip in trips)
         assert trips
         assert known >= 0.9 * len(trips)

@@ -48,6 +48,7 @@ def entry(hass: HomeAssistant) -> MockConfigEntry:
         },
         options={
             "routes": [],
+            "destinations": [],
             "stop_ids": list(BROADWAY.stop_ids),
             "scan_interval": 60,
         },

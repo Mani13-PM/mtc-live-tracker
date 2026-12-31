@@ -1,7 +1,7 @@
 {
   "config": {
     "abort": {
-      "already_configured": "This stop is already added with the same routes.",
+      "already_configured": "This stop is already added with the same routes and destinations.",
       "reconfigure_successful": "The stop was changed."
     },
     "error": {
@@ -12,11 +12,13 @@
       "settings": {
         "data": {
           "routes": "Routes",
+          "destinations": "Destinations",
           "stop_ids": "Stop IDs",
           "scan_interval": "Refresh every"
         },
         "data_description": {
           "routes": "Leave empty for every route. Only exact matches are shown, so 51 does not include 51A.",
+          "destinations": "Leave empty for every destination. Only buses whose last stop you choose are shown, not those that pass through it. Buses with an unknown destination are still shown.",
           "stop_ids": "Remove any you do not use, such as the one across the road.",
           "scan_interval": "Buses report about every 3 minutes, so refreshing faster than every 60 seconds rarely helps."
         },
@@ -60,11 +62,13 @@
       "init": {
         "data": {
           "routes": "Routes",
+          "destinations": "Destinations",
           "stop_ids": "Stop IDs",
           "scan_interval": "Refresh every"
         },
         "data_description": {
           "routes": "Leave empty for every route. Only exact matches are shown, so 51 does not include 51A.",
+          "destinations": "Leave empty for every destination. Only buses whose last stop you choose are shown, not those that pass through it. Buses with an unknown destination are still shown.",
           "stop_ids": "Remove any you do not use, such as the one across the road.",
           "scan_interval": "Buses report about every 3 minutes, so refreshing faster than every 60 seconds rarely helps."
         },
