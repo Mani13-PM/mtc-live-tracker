@@ -17,12 +17,15 @@ from custom_components.mtc_live_tracker.reclaim import (
     ReclaimClient,
     ReclaimError,
     RequestDeferredError,
-    TripEnd,
+    RouteStop,
     journey_of,
 )
 from tests.fakes import (
+    ADYAR,
     BROADWAY,
+    GUINDY,
     NOW,
+    PERIYAR_NAGAR,
     FakeResponse,
     FakeSession,
     departures_reply,
@@ -224,15 +227,15 @@ async def test_positions_near_a_stop() -> None:
     assert positions["T0002"].trip_id == "7-O-UP-2"
 
 
-async def test_trip_ends_are_asked_for_once_an_hour() -> None:
-    """Every journey's last stop comes from one shared request."""
-    reply = route_list_reply({"100": ("Guindy", 13.0092, 80.2110)})
-    session = FakeSession(FakeResponse(reply))
+async def test_route_list_is_asked_for_once_an_hour() -> None:
+    """Routes and destinations for every stop come from one request."""
+    session = FakeSession(FakeResponse(route_list_reply({"100": [GUINDY]})))
     client = make_client(session)
 
-    guindy = TripEnd(name="Guindy", latitude=13.0092, longitude=80.2110)
-    assert await client.trip_ends() == {"100": guindy}
-    assert await client.trip_ends() == {"100": guindy}
+    route = (await client.routes())["100"]
+
+    assert route[-1] == RouteStop(name="Guindy", latitude=13.0092, longitude=80.2110)
+    assert await client.destinations_from(BROADWAY) == ["Guindy"]
     assert len(session.requests) == 1
 
 
@@ -246,36 +249,33 @@ def test_journey_of_a_trip(trip_id: str, journey: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("name", "degrees_north", "ends_here"),
+    ("name", "degrees_north", "same"),
     [
         ("Broadway", 0.002, True),  # Another bay, about 220 m away.
         ("Broadway", 0.004, False),  # Another stop with the same name.
         ("Broadway Theatre", 0.0, False),
     ],
 )
-def test_end_must_match_the_stop_by_name_and_place(
-    name: str, degrees_north: float, ends_here: bool
+def test_same_stop_needs_the_same_name_and_place(
+    name: str, degrees_north: float, same: bool
 ) -> None:
     """Different stops in Chennai can share a name."""
-    end = TripEnd(
+    place = RouteStop(
         name=name,
         latitude=BROADWAY.latitude + degrees_north,
         longitude=BROADWAY.longitude,
     )
-    assert BROADWAY.is_end_of(end) is ends_here
+    assert BROADWAY.includes(place) is same
 
 
-async def test_destinations_leave_out_buses_that_do_not_call_or_end_here() -> None:
-    """Only the last stops of buses the user can board are offered."""
+async def test_destinations_are_the_stops_after_this_one() -> None:
+    """Stops before this one, or on routes that do not call here, are left out."""
     reply = route_list_reply(
-        {
-            "1": ("Guindy", 13.0092, 80.2110),
-            "2": ("Adyar B.T.", 13.0067, 80.2530),
-            "3": ("Broadway", BROADWAY.latitude, BROADWAY.longitude),
-            "4": ("Velachery", 12.9761, 80.2212),
-        }
+        {"1": [GUINDY, ADYAR], "2": [ADYAR], "3": [PERIYAR_NAGAR], "4": []}
     )
-    reply["4"]["d"][0]["s"][0] = ["c3", "Broadway", 13.2, 80.3]
+    calls = reply["2"]["d"][0]["s"]
+    calls.insert(0, ["v", "Velachery", 12.9761, 80.2212])
+    reply["3"]["d"][0]["s"][0] = ["b", "Broadway", 13.2, 80.3]
     client = make_client(FakeSession(FakeResponse(reply)))
 
     assert await client.destinations_from(BROADWAY) == ["Adyar B.T.", "Guindy"]
@@ -283,8 +283,7 @@ async def test_destinations_leave_out_buses_that_do_not_call_or_end_here() -> No
 
 async def test_destinations_match_by_place_if_the_name_is_shortened() -> None:
     """Reclaim's search and route list name a few stops differently."""
-    reply = route_list_reply({"1": ("Guindy", 13.0092, 80.2110)})
-    client = make_client(FakeSession(FakeResponse(reply)))
+    client = make_client(FakeSession(FakeResponse(route_list_reply({"1": [GUINDY]}))))
     shortened = replace(BROADWAY, name="Broad")
 
     assert await client.destinations_from(shortened) == ["Guindy"]

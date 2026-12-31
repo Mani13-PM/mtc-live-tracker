@@ -14,7 +14,10 @@ from pytest_homeassistant_custom_component.common import (
 from custom_components.mtc_live_tracker.limiter import MAX_REQUESTS
 from custom_components.mtc_live_tracker.reclaim import INDIA
 from tests.fakes import (
+    ADYAR,
     BROADWAY,
+    GUINDY,
+    PERIYAR_NAGAR,
     FakeReclaim,
     departures_reply,
     live_bus,
@@ -24,7 +27,6 @@ from tests.fakes import (
 ETAS = [f"sensor.broadway_next_bus_{slot}_eta" for slot in (1, 2, 3)]
 LOCATIONS = [f"device_tracker.broadway_next_bus_{slot}_location" for slot in (1, 2, 3)]
 LIVE_DATA = "binary_sensor.broadway_live_data"
-PERIYAR_NAGAR = ("Periyar Nagar B.T.", 13.1098, 80.2322)
 
 
 def state(hass: HomeAssistant, entity_id: str) -> State:
@@ -62,7 +64,7 @@ async def test_shows_live_buses_and_leaves_spare_slots_unknown(
     reclaim.departures = departures_reply(
         [live_bus(), live_bus(bus="T0002", route="17D", in_min=15)]
     )
-    reclaim.trip_ends = {"100": PERIYAR_NAGAR}
+    reclaim.routes = {"100": [PERIYAR_NAGAR]}
 
     await set_up(hass, entry)
 
@@ -115,10 +117,10 @@ async def test_leaves_out_buses_that_end_at_the_stop(
         *position_reply("GOES", trip_id="100-O-UP-1")["buses"],
         *position_reply("EXTRA", trip_id="new-M1-EXTRA-20261231")["buses"],
     ]
-    reclaim.trip_ends = {
-        "200": ("Broadway", BROADWAY.latitude, BROADWAY.longitude),
-        "100": PERIYAR_NAGAR,
-        "M1": ("Guindy", 13.0092, 80.2110),
+    reclaim.routes = {
+        "200": [("Broadway", BROADWAY.latitude, BROADWAY.longitude)],
+        "100": [PERIYAR_NAGAR],
+        "M1": [GUINDY],
     }
 
     await set_up(hass, entry)
@@ -140,7 +142,7 @@ async def test_destinations_survive_a_missing_route_list(
 ) -> None:
     """Without the list buses still show, and an older list stays in use."""
     reclaim.departures = departures_reply([live_bus()])
-    reclaim.trip_ends = {"100": PERIYAR_NAGAR}
+    reclaim.routes = {"100": [PERIYAR_NAGAR]}
     reclaim.failing = {"route_stops.json"}
     await set_up(hass, entry)
     assert state(hass, ETAS[0]).state == "8"
@@ -163,21 +165,25 @@ async def test_destinations_survive_a_missing_route_list(
 async def test_shows_only_the_chosen_destinations(
     hass: HomeAssistant, reclaim: FakeReclaim, entry: MockConfigEntry
 ) -> None:
-    """A bus with an unknown destination stays, so the user cannot miss it."""
+    """A bus that goes further counts, and so does one with an unknown route."""
     hass.config_entries.async_update_entry(
-        entry, options={**entry.options, "destinations": ["Periyar Nagar B.T."]}
+        entry, options={**entry.options, "destinations": ["Guindy"]}
     )
     reclaim.departures = departures_reply(
-        [live_bus(bus=bus) for bus in ("OTHER", "UNKNOWN", "CHOSEN")]
+        [live_bus(bus=bus) for bus in ("OTHER", "UNKNOWN", "PASSES", "ENDS")]
     )
-    reclaim.trip_ends = {"100": PERIYAR_NAGAR, "300": ("Guindy", 13.0092, 80.2110)}
-    reclaim.nearby = position_reply("OTHER", trip_id="300-O-UP-1")["buses"]
-    reclaim.fleet = position_reply("CHOSEN", trip_id="100-O-UP-1")["buses"]
+    reclaim.routes = {"100": [PERIYAR_NAGAR], "200": [GUINDY, ADYAR], "300": [GUINDY]}
+    reclaim.nearby = position_reply("OTHER", trip_id="100-O-UP-1")["buses"]
+    reclaim.fleet = [
+        *position_reply("PASSES", trip_id="200-O-UP-1")["buses"],
+        *position_reply("ENDS", trip_id="300-O-UP-1")["buses"],
+    ]
 
     await set_up(hass, entry)
 
-    shown = [state(hass, name).attributes.get("fleet_number") for name in ETAS]
-    assert shown == ["UNKNOWN", "CHOSEN", None]
+    shown = [state(hass, name).attributes for name in ETAS]
+    assert [bus["fleet_number"] for bus in shown] == ["UNKNOWN", "PASSES", "ENDS"]
+    assert [bus["destination"] for bus in shown] == [None, "Adyar B.T.", "Guindy"]
 
 
 @pytest.mark.parametrize("failing", [set(), {"buses", "vehicle_positions.json"}])
@@ -194,7 +200,7 @@ async def test_a_filter_at_a_busy_stop_stays_within_the_request_limit(
     )
     fleet = [f"B{n}" for n in range(80)]
     reclaim.departures = departures_reply([live_bus(bus=bus) for bus in fleet])
-    reclaim.trip_ends = {"100": PERIYAR_NAGAR}
+    reclaim.routes = {"100": [PERIYAR_NAGAR]}
     reclaim.fleet = [position_reply(bus)["buses"][0] for bus in fleet]
     await set_up(hass, entry)
     assert states(hass, ETAS) == ["unknown"] * 3

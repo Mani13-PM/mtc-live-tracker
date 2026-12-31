@@ -8,7 +8,14 @@ from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.mtc_live_tracker.const import DOMAIN
-from tests.fakes import FakeReclaim, departures_reply, live_bus
+from tests.fakes import (
+    ADYAR,
+    GUINDY,
+    PERIYAR_NAGAR,
+    FakeReclaim,
+    departures_reply,
+    live_bus,
+)
 
 FOUND = {
     "places": [
@@ -116,16 +123,16 @@ async def test_destination_is_chosen_from_a_list(
 ) -> None:
     """One stop can be added once for each direction of a commute."""
     reclaim.stops = FOUND
-    reclaim.trip_ends = {
-        "1": ("Guindy", 13.0092, 80.2110),
-        "2": ("Adyar B.T.", 13.0067, 80.2530),
-        "3": ("Broadway", 13.08792, 80.28382),
-    }
+    reclaim.routes = {"1": [GUINDY, ADYAR], "2": [PERIYAR_NAGAR]}
     flow_id = await start(hass)
     settings = await choose_broadway(hass, flow_id)
     assert settings["data_schema"] is not None
     field = settings["data_schema"].schema["destinations"]
-    assert field.config["options"] == ["Adyar B.T.", "Guindy"]
+    assert field.config["options"] == [
+        "Adyar B.T.",
+        "Guindy",
+        "Periyar Nagar B.T.",
+    ]
 
     result = await submit(hass, flow_id, destinations=["Guindy"], scan_interval=60)
 

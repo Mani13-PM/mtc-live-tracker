@@ -10,6 +10,9 @@ from aiohttp import ClientConnectionError
 from custom_components.mtc_live_tracker.reclaim import INDIA, Stop
 
 NOW = datetime(2026, 12, 31, 6, 47, 30, tzinfo=INDIA)
+ADYAR = ("Adyar B.T.", 13.0067, 80.2530)
+GUINDY = ("Guindy", 13.0092, 80.2110)
+PERIYAR_NAGAR = ("Periyar Nagar B.T.", 13.1098, 80.2322)
 BROADWAY = Stop(
     name="Broadway", stop_ids=("SM3", "S00426"), latitude=13.08792, longitude=80.28382
 )
@@ -114,12 +117,17 @@ def fleet_reply(buses: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def route_list_reply(ends: dict[str, tuple[str, float, float]]) -> dict[str, Any]:
-    """Return the route list: every journey calls at Broadway, then ends."""
-    first = ["a1", BROADWAY.name, BROADWAY.latitude, BROADWAY.longitude]
+def route_list_reply(
+    routes: dict[str, list[tuple[str, float, float]]],
+) -> dict[str, Any]:
+    """Return the route list: every journey calls at Broadway, then these stops."""
+    broadway = (BROADWAY.name, BROADWAY.latitude, BROADWAY.longitude)
     return {
-        journey: {"sn": "42", "d": [{"s": [first, ["b2", *end]]}]}
-        for journey, end in ends.items()
+        journey: {
+            "sn": "42",
+            "d": [{"s": [[str(place), *place] for place in (broadway, *later)]}],
+        }
+        for journey, later in routes.items()
     }
 
 
@@ -138,7 +146,7 @@ class FakeReclaim(FakeSession):
         self.feed_updated_at = NOW
         self.failing: set[str] = set()
         self.nearby: list[dict[str, Any]] = []
-        self.trip_ends: dict[str, tuple[str, float, float]] = {}
+        self.routes: dict[str, list[tuple[str, float, float]]] = {}
 
     def get(self, url: str, **options: Any) -> FakeResponse:
         """Return the reply for this address."""
@@ -155,7 +163,7 @@ class FakeReclaim(FakeSession):
         if page == "vehicle_positions.json":
             return FakeResponse(fleet_reply(self.fleet))
         if page == "route_stops.json":
-            return FakeResponse(route_list_reply(self.trip_ends))
+            return FakeResponse(route_list_reply(self.routes))
         return FakeResponse(
             {
                 "ok": self.feed_ok,

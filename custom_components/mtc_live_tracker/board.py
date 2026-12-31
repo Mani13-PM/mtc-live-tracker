@@ -6,7 +6,7 @@ This module does not depend on Home Assistant.
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from .reclaim import BusPosition, FeedStatus, LiveBus, TripEnd
+from .reclaim import BusPosition, FeedStatus, LiveBus, RouteStop
 
 STALE_AFTER = timedelta(minutes=10)
 FEED_DOWN_AFTER = timedelta(minutes=5)
@@ -21,7 +21,7 @@ class NextBus:
 
     bus: LiveBus
     position: BusPosition | None
-    end: TripEnd | None
+    end: RouteStop | None
 
     def gps_age(self, now: datetime) -> timedelta | None:
         """Return how old the position is."""
