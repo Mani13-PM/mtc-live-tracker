@@ -20,12 +20,19 @@ class RequestLimiter:
         self._blocked_until = float("-inf")
         self._next_wait = FIRST_WAIT_SECONDS
 
+    @property
+    def is_backing_off(self) -> bool:
+        """Return whether an earlier failure still blocks requests."""
+        return self._clock() < self._blocked_until
+
     def try_acquire(self) -> bool:
         """Count a request and return True, or return False if it must wait."""
+        if self.is_backing_off:
+            return False
         now = self._clock()
         while self._sent and now - self._sent[0] >= WINDOW_SECONDS:
             self._sent.popleft()
-        if now < self._blocked_until or len(self._sent) >= MAX_REQUESTS:
+        if len(self._sent) >= MAX_REQUESTS:
             return False
         self._sent.append(now)
         return True

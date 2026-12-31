@@ -28,7 +28,7 @@ class ReclaimError(Exception):
 
 
 class RequestDeferredError(ReclaimError):
-    """The request was not sent, to stay inside Reclaim's limits."""
+    """The request must wait its turn, to stay inside Reclaim's limits."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -156,8 +156,10 @@ class ReclaimClient:
 
     async def _get(self, url: str, params: Mapping[str, str]) -> Mapping[str, Any]:
         """Send one request if the limiter allows it."""
+        if self._limiter.is_backing_off:
+            raise ReclaimError("Waiting after an earlier error")
         if not self._limiter.try_acquire():
-            raise RequestDeferredError("Waiting to stay inside Reclaim's limits")
+            raise RequestDeferredError("Too many requests this minute")
         try:
             async with self._session.get(
                 url,
