@@ -16,7 +16,9 @@ from custom_components.mtc_live_tracker.reclaim import ReclaimClient
 from mtc_bot import text
 from mtc_bot.bot import BusBot
 from tests.fakes import (
+    ADYAR,
     BROADWAY,
+    GUINDY,
     NOW,
     PERIYAR_NAGAR,
     FakeReclaim,
@@ -31,12 +33,17 @@ BOT = {"id": 1, "is_bot": True, "first_name": "Bus", "username": "bus_bot"}
 MESSAGE = {"message_id": 1, "date": 0, "chat": CHAT}
 
 
-def place(name: str, *stop_ids: str) -> dict[str, Any]:
+def place(
+    name: str,
+    *stop_ids: str,
+    lat: float = BROADWAY.latitude,
+    lon: float = BROADWAY.longitude,
+) -> dict[str, Any]:
     """Return a stop as Reclaim's search sends it."""
     return {
         "name": name,
-        "lat": BROADWAY.latitude,
-        "lon": BROADWAY.longitude,
+        "lat": lat,
+        "lon": lon,
         "stop_ids": list(stop_ids),
     }
 
@@ -212,6 +219,70 @@ async def test_asks_which_stop_when_several_match(rider: Rider) -> None:
     assert "<b>Adyar Gate</b>" in (await rider.press("G"))["text"]
 
 
+def to_guindy(rider: Rider) -> None:
+    """Send one bus to Guindy and another to Periyar Nagar."""
+    name, lat, lon = GUINDY
+    rider.reclaim.searches = {
+        "Guindy": {
+            "places": [
+                place(name, "G1", lat=lat, lon=lon),
+                place("Guindy B.T.", "G2", lat=lat + 0.01, lon=lon),
+            ]
+        }
+    }
+    rider.reclaim.routes = {"100": [PERIYAR_NAGAR], "200": [GUINDY, ADYAR]}
+    rider.reclaim.departures = departures_reply(
+        [live_bus(), live_bus(bus="T0002", route="5C"), live_bus(bus="LOST", route="7")]
+    )
+    rider.reclaim.nearby = [
+        *position_reply("T0001", trip_id="100-O-UP-1")["buses"],
+        *position_reply("T0002", trip_id="200-O-UP-1")["buses"],
+    ]
+
+
+async def test_go_shows_only_buses_that_go_there(rider: Rider) -> None:
+    """A bus that goes further still counts, and an unknown one says so."""
+    to_guindy(rider)
+
+    reply = await rider.send("/go Broadway TO Guindy")
+
+    heading, first, second, _ = reply["text"].split("\n\n")
+    assert heading == "<b>Broadway</b> to <b>Guindy</b>"
+    assert first.startswith("<b>5C</b> to Adyar B.T.")
+    assert second.startswith("<b>7</b>: ")
+    assert second.endswith("Its route is not known, so check first.")
+    assert buttons(reply) == [("Refresh", "SM3>G1")]
+    assert (await rider.press("SM3>G1"))["text"] == reply["text"]
+    # The same stop without a destination still shows every bus.
+    assert "Periyar Nagar" in (await rider.send("/stop Broadway"))["text"]
+
+
+async def test_go_offers_only_trips_that_exist(rider: Rider) -> None:
+    """Of all pairs of matching stops, only those with a direct bus are shown."""
+    to_guindy(rider)
+    name, lat, lon = GUINDY
+    rider.reclaim.searches["guin"] = {
+        "places": [
+            place(name, "G1", lat=lat, lon=lon),
+            place("Adyar Depot", "A1", lat=ADYAR[1], lon=ADYAR[2]),
+            place("Guindy B.T.", "G2", lat=lat + 0.01, lon=lon),
+        ]
+    }
+
+    choice = await rider.send("/go Broadway to guin")
+
+    assert choice["text"] == text.CHOOSE_TRIP
+    assert buttons(choice) == [
+        ("Broadway to Guindy", "SM3>G1"),
+        ("Broadway to Adyar Depot", "SM3>A1"),
+    ]
+    assert (await rider.send("/go Guindy to Broadway"))["text"] == text.NO_DIRECT_BUS
+
+    rider.now += timedelta(hours=2)
+    rider.reclaim.routes = {"100": [PERIYAR_NAGAR]}
+    assert (await rider.press("SM3>G1"))["text"] == text.NO_DIRECT_BUS
+
+
 async def test_people_at_one_stop_share_an_answer(rider: Rider) -> None:
     """A busy stop does not use up the request limit."""
     await rider.send("/stop Broadway")
@@ -230,6 +301,8 @@ async def test_people_at_one_stop_share_an_answer(rider: Rider) -> None:
         ("/help", text.HELP),
         ("/stop", text.NO_NAME),
         ("/stop Brodway", text.NO_MATCH),
+        ("/go Broadway", text.NO_TRIP),
+        ("/go Brodway to Guindy", text.NO_MATCH),
     ],
 )
 async def test_explains_what_to_do(rider: Rider, words: str, answer: str) -> None:
