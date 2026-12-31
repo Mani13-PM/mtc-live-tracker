@@ -85,6 +85,29 @@ async def test_departures_orders_buses_and_drops_departed_and_other_stops() -> N
     assert [bus.fleet_number for bus in live] == ["SOON", "LATER"]
 
 
+async def test_departures_keeps_only_the_chosen_routes() -> None:
+    """Routes match exactly, in both live and scheduled departures."""
+    rows = [
+        {"at": "07:00", "first": "07:00", "route": route, "towards": "Somewhere"}
+        for route in ("51", "51A", "3")
+    ]
+    reply = departures_reply(
+        [live_bus(bus=row["route"], route=row["route"]) for row in rows], rows, rows
+    )
+    session = FakeSession(FakeResponse(reply), FakeResponse(reply))
+    client = make_client(session)
+
+    one = await client.departures(BROADWAY, ["51"])
+    two = await client.departures(BROADWAY, ["3", "51"])
+
+    assert [bus.route for bus in one.live] == ["51"]
+    assert [item.route for item in one.scheduled] == ["51"]
+    assert {bus.route for bus in two.live} == {"3", "51"}
+    # Reclaim can filter by one route, which helps at the busiest stops.
+    assert session.requests[0][1]["params"]["route"] == "51"
+    assert "route" not in session.requests[1][1]["params"]
+
+
 async def test_departures_accepts_a_bus_without_plate_or_delay() -> None:
     """Reclaim leaves out what it does not know."""
     bus = live_bus()

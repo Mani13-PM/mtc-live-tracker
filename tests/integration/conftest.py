@@ -40,12 +40,16 @@ def entry(hass: HomeAssistant) -> MockConfigEntry:
     entry = MockConfigEntry(
         domain=DOMAIN,
         title=BROADWAY.name,
-        unique_id="S00426-SM3",
         data={
             "name": BROADWAY.name,
-            "stop_ids": list(BROADWAY.stop_ids),
+            "all_stop_ids": list(BROADWAY.stop_ids),
             "latitude": BROADWAY.latitude,
             "longitude": BROADWAY.longitude,
+        },
+        options={
+            "routes": [],
+            "stop_ids": list(BROADWAY.stop_ids),
+            "scan_interval": 60,
         },
     )
     entry.add_to_hass(hass)
