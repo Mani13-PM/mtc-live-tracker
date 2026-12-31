@@ -1,4 +1,4 @@
-name: Daily Reclaim check
+name: Daily checks
 
 on:
   schedule:
@@ -21,4 +21,20 @@ jobs:
           cache-dependency-path: requirements-dev.txt
       - run: pip install -r requirements-dev.txt
       # The Home Assistant test kit blocks network access, so leave it out.
-      - run: pytest -p no:homeassistant tests/live
+      - run: pytest -p no:homeassistant tests/live/test_reclaim_live.py
+
+  newest:
+    name: Newest Home Assistant
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # The test kit does not support the newest versions, so this test does without it.
+      # Home Assistant must be imported before the test tools.
+      - run: |
+          docker run --rm --volume "$PWD:/project" --workdir /project --entrypoint sh \
+            ghcr.io/home-assistant/home-assistant:stable -c '
+              pip install --quiet pytest==9.2.0 pytest-asyncio==1.5.0
+              python -c "
+          import homeassistant.const, pytest, sys
+          print(\"Home Assistant\", homeassistant.const.__version__)
+          sys.exit(pytest.main([\"tests/live/test_real_home_assistant.py\"]))"'
