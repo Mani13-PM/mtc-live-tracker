@@ -10,6 +10,7 @@ import pytest
 from aiohttp import ClientConnectionError, ClientSession
 
 from custom_components.mtc_live_tracker.const import USER_AGENT, VERSION
+from custom_components.mtc_live_tracker.limiter import MAX_REQUESTS
 from custom_components.mtc_live_tracker.reclaim import (
     INDIA,
     ReclaimClient,
@@ -238,10 +239,25 @@ async def test_backs_off_after_a_limit_or_server_error(status: int) -> None:
 
     with pytest.raises(ReclaimError):
         await client.departures(BROADWAY)
-    with pytest.raises(RequestDeferredError):
+    with pytest.raises(ReclaimError) as waiting:
         await client.departures(BROADWAY)
 
     assert len(session.requests) == 1
+    assert not isinstance(waiting.value, RequestDeferredError)
+
+
+async def test_requests_over_the_cap_are_deferred() -> None:
+    """Request 31 in a minute is not sent, and is not treated as an outage."""
+    replies = [FakeResponse(departures_reply([])) for _ in range(MAX_REQUESTS)]
+    session = FakeSession(*replies)
+    client = make_client(session)
+
+    for _ in range(MAX_REQUESTS):
+        await client.departures(BROADWAY)
+    with pytest.raises(RequestDeferredError):
+        await client.departures(BROADWAY)
+
+    assert len(session.requests) == MAX_REQUESTS
 
 
 async def test_requests_name_the_project() -> None:

@@ -9,7 +9,7 @@ from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.mtc_live_tracker.const import DOMAIN
-from tests.fakes import BROADWAY, NOW, FakeSession
+from tests.fakes import BROADWAY, NOW, FakeReclaim
 
 
 @pytest.fixture(autouse=True)
@@ -24,9 +24,9 @@ def _fixed_time(freezer: FrozenDateTimeFactory) -> None:
 
 
 @pytest.fixture
-def session() -> Iterator[FakeSession]:
+def reclaim() -> Iterator[FakeReclaim]:
     """Replace the web session, so no test reaches Reclaim."""
-    fake = FakeSession()
+    fake = FakeReclaim()
     with patch(
         "custom_components.mtc_live_tracker.coordinator.async_get_clientsession",
         return_value=fake,

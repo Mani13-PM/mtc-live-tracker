@@ -1,16 +1,14 @@
 """Tests for the setup screens."""
 
-import pytest
-from aiohttp import ClientConnectionError
-from homeassistant.config_entries import SOURCE_USER
+from homeassistant.config_entries import SOURCE_USER, ConfigFlowResult
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.mtc_live_tracker.const import DOMAIN
-from tests.fakes import FakeResponse, FakeSession, departures_reply
+from tests.fakes import FakeReclaim
 
-SEARCH_REPLY = {
+FOUND = {
     "places": [
         {
             "name": "Broadway Theatre",
@@ -28,23 +26,31 @@ SEARCH_REPLY = {
 }
 
 
-async def test_adds_the_chosen_stop_with_all_its_ids(
-    hass: HomeAssistant, session: FakeSession
-) -> None:
-    """Choosing Broadway covers both of its stop IDs and no other stop."""
-    session.replies = [FakeResponse(SEARCH_REPLY), FakeResponse(departures_reply([]))]
-
+async def start(hass: HomeAssistant) -> str:
+    """Open the setup screen and return its ID."""
     form = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
-    choices = await hass.config_entries.flow.async_configure(
-        form["flow_id"], {"name": "Broadway"}
-    )
-    assert choices["step_id"] == "stop"
-    result = await hass.config_entries.flow.async_configure(
-        form["flow_id"], {"stop": "1"}
-    )
+    return form["flow_id"]
+
+
+async def submit(hass: HomeAssistant, flow_id: str, **answers: str) -> ConfigFlowResult:
+    """Fill in the current screen."""
+    result = await hass.config_entries.flow.async_configure(flow_id, answers)
     await hass.async_block_till_done()
+    return result
+
+
+async def test_adds_the_chosen_stop_with_all_its_ids(
+    hass: HomeAssistant, reclaim: FakeReclaim
+) -> None:
+    """Choosing Broadway covers both of its stop IDs and no other stop."""
+    reclaim.stops = FOUND
+    flow_id = await start(hass)
+
+    choices = await submit(hass, flow_id, name="Broadway")
+    assert choices["step_id"] == "stop"
+    result = await submit(hass, flow_id, stop="1")
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "Broadway"
@@ -56,51 +62,34 @@ async def test_adds_the_chosen_stop_with_all_its_ids(
     }
 
 
-@pytest.mark.parametrize(
-    ("reply", "error"),
-    [
-        (FakeResponse({"places": []}), "no_stops"),
-        (ClientConnectionError(), "cannot_connect"),
-    ],
-)
 async def test_user_can_search_again_after_a_problem(
-    hass: HomeAssistant,
-    session: FakeSession,
-    reply: FakeResponse | Exception,
-    error: str,
+    hass: HomeAssistant, reclaim: FakeReclaim
 ) -> None:
-    """A failed search explains why and keeps the form open."""
-    session.replies = [reply, FakeResponse(SEARCH_REPLY)]
-    form = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_USER}
-    )
+    """Each failed search explains why and keeps the form open."""
+    flow_id = await start(hass)
 
-    failed = await hass.config_entries.flow.async_configure(
-        form["flow_id"], {"name": "Brodway"}
-    )
-    assert failed["errors"] == {"base": error}
+    result = await submit(hass, flow_id, name="Brodway")
+    assert result["errors"] == {"base": "no_stops"}
 
-    choices = await hass.config_entries.flow.async_configure(
-        form["flow_id"], {"name": "Broadway"}
-    )
-    assert choices["step_id"] == "stop"
+    reclaim.failing = {"stops"}
+    result = await submit(hass, flow_id, name="Broadway")
+    assert result["errors"] == {"base": "cannot_connect"}
+
+    reclaim.failing = set()
+    reclaim.stops = FOUND
+    result = await submit(hass, flow_id, name="Broadway")
+    assert result["step_id"] == "stop"
 
 
 async def test_same_stop_cannot_be_added_twice(
-    hass: HomeAssistant, session: FakeSession, entry: MockConfigEntry
+    hass: HomeAssistant, reclaim: FakeReclaim, entry: MockConfigEntry
 ) -> None:
     """A stop that is already set up is refused."""
-    session.replies = [FakeResponse(SEARCH_REPLY)]
-    form = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_USER}
-    )
-    await hass.config_entries.flow.async_configure(
-        form["flow_id"], {"name": "Broadway"}
-    )
+    reclaim.stops = FOUND
+    flow_id = await start(hass)
+    await submit(hass, flow_id, name="Broadway")
 
-    result = await hass.config_entries.flow.async_configure(
-        form["flow_id"], {"stop": "1"}
-    )
+    result = await submit(hass, flow_id, stop="1")
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"

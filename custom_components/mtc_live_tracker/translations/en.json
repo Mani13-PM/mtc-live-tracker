@@ -25,6 +25,16 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "live_data": {
+        "name": "Live data"
+      }
+    },
+    "device_tracker": {
+      "next_bus_location": {
+        "name": "Next bus {slot} location"
+      }
+    },
     "sensor": {
       "next_bus_eta": {
         "name": "Next bus {slot} ETA"

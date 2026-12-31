@@ -4,6 +4,8 @@ import asyncio
 from datetime import datetime
 from typing import Any, Self
 
+from aiohttp import ClientConnectionError
+
 from custom_components.mtc_live_tracker.reclaim import INDIA, Stop
 
 NOW = datetime(2026, 12, 31, 6, 47, 30, tzinfo=INDIA)
@@ -80,3 +82,48 @@ class FakeSession:
         if isinstance(reply, Exception):
             raise reply
         return reply
+
+
+def position_reply(fleet_number: str, **changes: Any) -> dict[str, Any]:
+    """Return the position of one bus as Reclaim sends it."""
+    bus = {
+        "bus": fleet_number,
+        "lat": 13.1,
+        "lon": 80.2,
+        "fix_age_s": 90,
+        "trip_id": f"TRIP-{fleet_number}",
+    }
+    return {"buses": [bus | changes]}
+
+
+class FakeReclaim(FakeSession):
+    """Answers each kind of request, and can fail on demand."""
+
+    def __init__(self) -> None:
+        """Start healthy, with no buses."""
+        super().__init__()
+        self.stops: dict[str, Any] = {"places": []}
+        self.departures = departures_reply([])
+        self.positions: dict[str, dict[str, Any]] = {}
+        self.feed_ok = True
+        self.feed_updated_at = NOW
+        self.failing: set[str] = set()
+
+    def get(self, url: str, **options: Any) -> FakeResponse:
+        """Return the reply for this address."""
+        self.requests.append((url, options))
+        page = url.rsplit("/", 1)[1]
+        if page in self.failing:
+            raise ClientConnectionError
+        if page == "stops":
+            return FakeResponse(self.stops)
+        if page == "departures":
+            return FakeResponse(self.departures)
+        if page == "buses":
+            fleet_number = options["params"]["bus"]
+            return FakeResponse(
+                self.positions.get(fleet_number, position_reply(fleet_number))
+            )
+        return FakeResponse(
+            {"ok": self.feed_ok, "input_time": self.feed_updated_at.timestamp()}
+        )
