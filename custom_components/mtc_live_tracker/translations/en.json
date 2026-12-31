@@ -1,0 +1,34 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "This stop is already added."
+    },
+    "error": {
+      "cannot_connect": "Could not get stops from Reclaim. Try again in a minute.",
+      "no_stops": "No MTC stop matches that name. Try another spelling."
+    },
+    "step": {
+      "stop": {
+        "data": {
+          "stop": "Stop"
+        },
+        "description": "The codes in brackets are MTC's stop IDs. One stop can have several, and all of them are included.",
+        "title": "Choose your stop"
+      },
+      "user": {
+        "data": {
+          "name": "Stop name"
+        },
+        "description": "Search for an MTC bus stop, such as Broadway.",
+        "title": "Find your stop"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "next_bus_eta": {
+        "name": "Next bus {slot} ETA"
+      }
+    }
+  }
+}

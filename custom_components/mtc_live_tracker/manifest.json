@@ -2,6 +2,7 @@
   "domain": "mtc_live_tracker",
   "name": "Chennai MTC Live Tracker",
   "codeowners": ["@Mani13-PM"],
+  "config_flow": true,
   "documentation": "https://github.com/Mani13-PM/mtc-live-tracker",
   "integration_type": "service",
   "iot_class": "cloud_polling",

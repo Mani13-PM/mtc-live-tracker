@@ -1,0 +1,9 @@
+{
+  "entity": {
+    "sensor": {
+      "next_bus_eta": {
+        "default": "mdi:bus-clock"
+      }
+    }
+  }
+}
