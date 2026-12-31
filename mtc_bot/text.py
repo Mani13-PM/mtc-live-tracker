@@ -24,6 +24,7 @@ HELP = (
     "All buses at a stop:\n/stop Velachery\n\n"
     "Only buses from where you get on to where you are going:\n"
     "/go Adyar B.T. to Velachery\n\n"
+    "The same, from the stops around you:\n/go Velachery\n\n"
     "Where the buses on a route are:\n/bus 91R\n\n"
     "Stops and buses around you:\n/nearby\n\n"
     "This bot is unofficial. It is not affiliated with MTC or Reclaim."
@@ -31,6 +32,12 @@ HELP = (
 NO_NAME = "Which stop? Send its name too, such as:\n/stop Velachery"
 NO_TRIP = (
     "Send the stop where you get on, then where you are going, such as:\n"
+    "/go Adyar B.T. to Velachery\n\n"
+    "Or send only where you are going, and share your location:\n"
+    "/go Velachery"
+)
+SEND_BOTH_STOPS = (
+    "Locations are private, so in a group please send both stops, such as:\n"
     "/go Adyar B.T. to Velachery"
 )
 SHARE = (
@@ -47,6 +54,10 @@ CHOOSE_TRIP = "Which trip do you mean? If yours is missing, use a longer name."
 NO_DIRECT_BUS = (
     "I know of no MTC bus that goes there without a change. "
     "Try another stop nearby, or /stop to see every bus."
+)
+NO_DIRECT_BUS_NEAR = (
+    "I know of no MTC bus that goes there without a change from the stops "
+    "around you. Send /nearby to see what does leave from here."
 )
 EXPIRED = "That button is too old. Please send the command again."
 BUSY = "Too many people are asking right now. Please try again in a minute."

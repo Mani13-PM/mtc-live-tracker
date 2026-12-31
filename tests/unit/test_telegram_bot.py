@@ -266,6 +266,65 @@ async def test_go_shows_only_buses_that_go_there(rider: Rider) -> None:
     assert "Periyar Nagar" in (await rider.send("/stop Broadway"))["text"]
 
 
+async def test_go_can_start_from_where_the_user_is(rider: Rider) -> None:
+    """Without a first stop, the bot asks for a location and uses it once."""
+    to_guindy(rider)
+    here = {"id": "SM3", "name": "Broadway", "lat": 13.0879, "lon": 80.2838}
+    rider.reclaim.stops_nearby = [here]
+
+    for words in ("/go Guindy", "/go to Guindy"):
+        asked = await rider.send(words)
+        assert asked["text"] == text.SHARE
+        assert asked["reply_markup"]["keyboard"][0][0]["request_location"]
+        reply = await rider.share(13.0879, 80.2838)
+        assert reply["text"].startswith("<b>Broadway</b> to <b>Guindy</b>\n\n<b>5C</b>")
+
+    assert "Buses around you" in (await rider.share(13.0879, 80.2838))["text"]
+
+
+async def test_go_from_here_offers_the_closest_stops_first(rider: Rider) -> None:
+    """Several stops nearby can have a bus that goes there."""
+    to_guindy(rider)
+    far = {"id": "P1", "name": "Periyar Nagar B.T.", "lat": 13.0929, "lon": 80.2838}
+    here = {"id": "SM3", "name": "Broadway", "lat": 13.0879, "lon": 80.2838}
+    rider.reclaim.stops_nearby = [far, here]
+    rider.reclaim.routes = {"1": [("Periyar Nagar B.T.", 13.0929, 80.2838), GUINDY]}
+
+    await rider.send("/go Guindy")
+    choice = await rider.share(13.0879, 80.2838)
+
+    assert choice["text"] == text.CHOOSE_TRIP
+    assert buttons(choice) == [
+        ("Broadway (0 m) to Guindy", "SM3>G1"),
+        ("Periyar Nagar B.T. (560 m) to Guindy", "P1>G1"),
+    ]
+
+
+async def test_go_from_here_explains_problems(rider: Rider) -> None:
+    """Each dead end gives a message, and an old request is forgotten."""
+    to_guindy(rider)
+    await rider.send("/go Guindy")
+    assert (await rider.share(12.97, 77.59))["text"] == text.NO_STOPS_NEAR
+
+    here = {"id": "A1", "name": "Adyar B.T.", "lat": ADYAR[1], "lon": ADYAR[2]}
+    rider.reclaim.stops_nearby = [here]
+    await rider.send("/go Guindy")
+    assert (await rider.share(13.0, 80.2))["text"] == text.NO_DIRECT_BUS_NEAR
+
+    await rider.send("/go Guindy")
+    await rider.send("/nearby")
+    assert "Buses around you" in (await rider.share(13.0, 80.2))["text"]
+
+    await rider.send("/go Guindy")
+    rider.now += timedelta(minutes=11)
+    assert (await rider.share(13.0, 80.2))["text"] == text.DOWN
+
+    await rider.send("/go Guindy")
+    rider.reclaim.failing = {"stops"}
+    assert (await rider.share(13.0, 80.2))["text"] == text.FAILED
+    assert (await rider.send("/go Guindy"))["text"] == text.FAILED
+
+
 async def test_go_offers_only_trips_that_exist(rider: Rider) -> None:
     """Of all pairs of matching stops, only those with a direct bus are shown."""
     to_guindy(rider)
@@ -418,6 +477,11 @@ async def test_nearby_is_only_for_direct_chats(rider: Rider) -> None:
     assert reply["text"] == text.SHARE_PRIVATELY
     await rider.update(message={**message, "location": {"latitude": 1, "longitude": 1}})
     assert len(rider.telegram.sent) == 1
+    command["length"] = 3
+    reply = await rider.update(
+        message={**message, "text": "/go Guindy", "entities": [command]}
+    )
+    assert reply["text"] == text.SEND_BOTH_STOPS
 
 
 async def test_people_at_one_stop_share_an_answer(rider: Rider) -> None:
@@ -438,7 +502,8 @@ async def test_people_at_one_stop_share_an_answer(rider: Rider) -> None:
         ("/help", text.HELP),
         ("/stop", text.NO_NAME),
         ("/stop Brodway", text.NO_MATCH),
-        ("/go Broadway", text.NO_TRIP),
+        ("/go", text.NO_TRIP),
+        ("/go Brodway", text.NO_MATCH),
         ("/bus", text.NO_ROUTE),
         ("/go Brodway to Guindy", text.NO_MATCH),
     ],
