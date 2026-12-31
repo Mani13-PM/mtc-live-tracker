@@ -11,7 +11,7 @@
 - A "Going to" setting that shows only buses that stop where you are going
 - Stop names that follow their settings, unless you rename them
 - A ready-made alert for when a bus is close, with its number plate
-- A setup guide
+- A setup guide, including alerts on Telegram
 - Route numbers on map markers, in the colour of the bus type
 - Estimated speed of each bus, averaged between its last two GPS reports
 - A ready-made dashboard card with a map, estimated speeds, number plates and a colour legend
