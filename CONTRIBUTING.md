@@ -4,14 +4,11 @@ Open an issue before starting a large change.
 
 ## How it works
 
-```mermaid
-flowchart LR
-    MTC[MTC bus GPS] --> Reclaim[reclaim.city]
-    Reclaim --> Client[Shared client<br>30 requests a minute at most]
-    Client --> Finder[Finds the next buses<br>and their destinations]
-    Finder --> HA[Home Assistant<br>integration]
-    Finder --> Bot[Telegram bot]
-```
+1. MTC's buses send their GPS position, about every 3 minutes.
+2. Reclaim turns those positions into arrival times.
+3. Our client asks Reclaim for them, at most 30 times a minute.
+4. The finder picks the next buses, and works out where each one is going.
+5. Home Assistant or the Telegram bot shows them.
 
 | Where | What it does |
 |---|---|
