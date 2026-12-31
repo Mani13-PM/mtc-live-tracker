@@ -62,7 +62,7 @@ To change the settings later, open the stop under **Settings** > **Devices & ser
 
 Bus 1 is always the next to arrive. Once it has passed, the others move up.
 
-To see the buses on a map, add a [map card](https://www.home-assistant.io/dashboards/map/) to a dashboard and choose the three location entities.
+To see the buses on a map, open **Map** in the menu and select the **Devices** tab. Each marker shows its route number. To keep only your buses in view, add a [map card](https://www.home-assistant.io/dashboards/map/) to a dashboard and choose the three location entities.
 
 ## Get an alert when your bus is close
 
