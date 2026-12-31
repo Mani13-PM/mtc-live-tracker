@@ -3,11 +3,10 @@
 This module does not depend on Home Assistant.
 """
 
-import math
 from collections.abc import Mapping
 from datetime import timedelta
 
-from .reclaim import METRES_PER_DEGREE, BusPosition
+from .reclaim import BusPosition, metres_between
 
 # Two of Reclaim's lists can give the same report times a few seconds apart.
 SAME_REPORT_WITHIN = timedelta(seconds=30)
@@ -48,8 +47,5 @@ def _speed(start: BusPosition, end: BusPosition) -> int | None:
     time = end.fixed_at - start.fixed_at
     if time > TOO_FAR_APART:
         return None
-    north = end.latitude - start.latitude
-    east = (end.longitude - start.longitude) * math.cos(math.radians(end.latitude))
-    metres = math.hypot(north, east) * METRES_PER_DEGREE
-    kmh = round(metres / time.total_seconds() * 3.6)
+    kmh = round(metres_between(start, end) / time.total_seconds() * 3.6)
     return kmh if kmh <= IMPOSSIBLE_KMH else None

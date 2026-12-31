@@ -18,7 +18,7 @@ from telegram.ext import (
 )
 
 from custom_components.mtc_live_tracker.board import Board
-from custom_components.mtc_live_tracker.finder import BusFinder
+from custom_components.mtc_live_tracker.finder import BusFinder, buses_on_route
 from custom_components.mtc_live_tracker.reclaim import (
     ReclaimClient,
     ReclaimError,
@@ -36,6 +36,7 @@ type App = Application[Any, Any, Any, Any, Any, Any]
 
 BUSES_SHOWN = 5
 CHOICES_SHOWN = 10
+ROUTE_BUTTON = "bus:"
 # People at the same stop share an answer, which saves requests to Reclaim.
 BOARD_SHARED_FOR = timedelta(seconds=30)
 
@@ -61,6 +62,7 @@ class BusBot:
         app.add_handler(CommandHandler(["start", "help"], self.help))
         app.add_handler(CommandHandler("stop", self.stop))
         app.add_handler(CommandHandler("go", self.go))
+        app.add_handler(CommandHandler("bus", self.bus))
         app.add_handler(CallbackQueryHandler(self.press))
 
     async def help(self, update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
@@ -121,6 +123,18 @@ class BusBot:
                 text.CHOOSE_TRIP, reply_markup=_trip_choices(trips[:CHOICES_SHOWN])
             )
 
+    async def bus(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Show where the buses on a route are."""
+        if (message := update.effective_message) is None:
+            return
+        if number := "".join(context.args or ()).upper():
+            reply, buttons = await self._show_route(number)
+            await message.reply_text(
+                reply, parse_mode=ParseMode.HTML, reply_markup=buttons
+            )
+        else:
+            await message.reply_text(text.NO_ROUTE)
+
     async def _search(self, name: str) -> list[Stop]:
         """Find stops by name, and remember them for the buttons."""
         stops = await self._client.search_stops(name)
@@ -128,16 +142,20 @@ class BusBot:
         return stops
 
     async def press(self, update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
-        """Show the stop on a button, in place of the message it was under."""
+        """Show what a button is for, in place of the message it was under."""
         if (query := update.callback_query) is None:
             return
         await query.answer()
-        stops = [self._stops.get(part) for part in (query.data or "").split(">")]
+        data = query.data or ""
+        stops = [self._stops.get(part) for part in data.split(">")]
         known = [stop for stop in stops if stop]
-        if len(known) < len(stops):
+        if data.startswith(ROUTE_BUTTON):
+            reply, buttons = await self._show_route(data.removeprefix(ROUTE_BUTTON))
+        elif len(known) == len(stops):
+            reply, buttons = await self._show(*known)
+        else:
             await query.edit_message_text(text.EXPIRED)
             return
-        reply, buttons = await self._show(*known)
         try:
             await query.edit_message_text(
                 reply, parse_mode=ParseMode.HTML, reply_markup=buttons
@@ -163,10 +181,31 @@ class BusBot:
                 reply = text.board_text(stop, board, self._now(), destination)
         except ReclaimError as err:
             reply = _problem(err)
-        refresh = InlineKeyboardButton(
-            "Refresh", callback_data=_data(stop, destination)
-        )
-        return reply, InlineKeyboardMarkup([[refresh]])
+        return reply, _refresh(_data(stop, destination))
+
+    async def _show_route(self, number: str) -> tuple[str, InlineKeyboardMarkup | None]:
+        """Return the message about a route, with a button to refresh it."""
+        now = self._now()
+        try:
+            routes = await self._client.route_list()
+            numbers = set(routes.numbers.values())
+            if number not in numbers:
+                similar = sorted(
+                    (other for other in numbers if number in other),
+                    key=lambda other: (other.find(number), len(other), other),
+                )
+                return text.unknown_route_text(number, similar[:CHOICES_SHOWN]), None
+            feed = await self._client.feed_status()
+            fleet = await self._client.fleet_positions()
+        except ReclaimError as err:
+            return _problem(err), _refresh(ROUTE_BUTTON + number)
+        self._speeds.update(fleet)
+        if Board(next_buses=(), feed=feed).is_live(now):
+            buses = buses_on_route(number, routes, fleet)
+            reply = text.route_text(number, buses, self._speeds, now)
+        else:
+            reply = text.DOWN
+        return reply, _refresh(ROUTE_BUTTON + number)
 
     async def _board(self, stop: Stop, destinations: frozenset[str]) -> Board:
         """Return the next buses, from a recent answer if there is one."""
@@ -222,6 +261,11 @@ def _trip_choices(trips: list[Trip]) -> InlineKeyboardMarkup:
             for trip in trips
         ]
     )
+
+
+def _refresh(data: str) -> InlineKeyboardMarkup:
+    """Return a button that shows the same thing again."""
+    return InlineKeyboardMarkup([[InlineKeyboardButton("Refresh", callback_data=data)]])
 
 
 def _data(stop: Stop, destination: Stop | None) -> str:
