@@ -8,6 +8,7 @@ This bot shows live MTC buses in Telegram. It does not need Home Assistant.
 |---|---|
 | `/stop Velachery` | The next live buses at a stop |
 | `/go Adyar B.T. to Velachery` | Only the buses from the stop where you get on (first) to where you are going (second) |
+| `/go Velachery` | The same, from the stops around you. It asks for your location first. |
 | `/bus 91R` | Where the live buses on a route are |
 | `/nearby` | Stops and live buses around you |
 
@@ -68,7 +69,7 @@ The bot starts again by itself when Docker starts, for example after a restart o
 These are the checks that help most:
 
 1. Send `/stop Velachery`. Choose a stop, then select **Refresh** after about 3 minutes. An estimated speed should appear for most moving buses.
-2. Send `/go` with two stops you know. Are the buses the right ones?
+2. Send `/go` with two stops you know. Are the buses the right ones? On your phone, also try `/go` with only where you are going.
 3. Send `/bus` with a route you know. Are the places believable?
 4. On your phone, send `/nearby` and share your location. Are the stops and distances right?
 
@@ -104,7 +105,8 @@ After changing `token.txt`, run `docker rm --force mtc-bot`, then the `docker ru
 ## Privacy and fair use
 
 - The bot does not save messages, locations or who uses it. Its log has only technical messages, without your token.
-- For `/nearby`, it sends Reclaim the location rounded to about 100 metres. Telegram itself also sees every message to the bot.
+- After the short `/go`, it keeps where you are going in memory until you share your location. Nothing is written to disk.
+- For `/nearby` and the short `/go`, it sends Reclaim the location rounded to about 100 metres. Telegram itself also sees every message to the bot.
 - Live data comes from MTC through [reclaim.city](https://reclaim.city/), a free service that its team pays for. Please don't raise the limit of 30 requests a minute.
 
 This is an unofficial project. It is not affiliated with or endorsed by MTC or Reclaim.

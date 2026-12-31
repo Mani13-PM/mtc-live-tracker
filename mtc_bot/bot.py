@@ -11,6 +11,7 @@ from telegram import (
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     KeyboardButton,
+    Message,
     ReplyKeyboardMarkup,
     Update,
 )
@@ -32,6 +33,7 @@ from custom_components.mtc_live_tracker.finder import (
     buses_on_route,
 )
 from custom_components.mtc_live_tracker.reclaim import (
+    Place,
     ReclaimClient,
     ReclaimError,
     RequestDeferredError,
@@ -49,6 +51,9 @@ type App = Application[Any, Any, Any, Any, Any, Any]
 BUSES_SHOWN = 5
 CHOICES_SHOWN = 10
 NEARBY_SHOWN = 5
+GOING_TO = "going_to"
+# After this, a shared location no longer belongs to an earlier /go.
+WAIT_FOR_LOCATION = timedelta(minutes=10)
 NEARBY_METRES = 1000
 ROUTE_BUTTON = "bus:"
 # People at the same stop share an answer, which saves requests to Reclaim.
@@ -112,12 +117,16 @@ class BusBot:
             await message.reply_text(text.CHOOSE, reply_markup=_choices(stops))
 
     async def go(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-        """Show the buses from one stop that go on to another."""
+        """Show the buses from one stop, or from where the user is, to another."""
         if (message := update.effective_message) is None:
             return
-        names = re.split(r"\s+to\s+", " ".join(context.args or ()), flags=re.IGNORECASE)
-        if len(names) != 2:
+        words = re.sub(r"^to\s+", "", " ".join(context.args or ()), flags=re.IGNORECASE)
+        names = re.split(r"\s+to\s+", words, flags=re.IGNORECASE)
+        if not words or len(names) > 2:
             await message.reply_text(text.NO_TRIP)
+            return
+        if len(names) == 1:
+            await self._go_from_here(message, names[0], context)
             return
         try:
             origins, destinations = [await self._search(name) for name in names]
@@ -131,14 +140,61 @@ class BusBot:
             await message.reply_text(text.NO_MATCH)
         elif not trips:
             await message.reply_text(text.NO_DIRECT_BUS)
-        elif len(trips) == 1:
+        else:
+            await self._reply_with_trips(message, trips)
+
+    async def _go_from_here(
+        self, message: Message, name: str, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        """Ask where the user is, and remember where they are going."""
+        if message.chat.type != ChatType.PRIVATE:
+            await message.reply_text(text.SEND_BOTH_STOPS)
+            return
+        try:
+            destinations = await self._search(name)
+        except ReclaimError as err:
+            await message.reply_text(_problem(err))
+            return
+        if not destinations:
+            await message.reply_text(text.NO_MATCH)
+            return
+        if context.chat_data is not None:
+            until = self._now() + WAIT_FOR_LOCATION
+            context.chat_data[GOING_TO] = (until, name, destinations)
+        await _ask_location(message)
+
+    async def _show_trips_from(
+        self, message: Message, place: Place, name: str, destinations: list[Stop]
+    ) -> None:
+        """Show the buses from the stops around a place."""
+        try:
+            origins = self._remember(await self._client.stops_near(place))
+            trips = await self._client.direct_trips(
+                origins, _exact(destinations, name)
+            ) or await self._client.direct_trips(origins, destinations)
+        except ReclaimError as err:
+            await message.reply_text(_problem(err))
+            return
+        if not origins:
+            await message.reply_text(text.NO_STOPS_NEAR)
+        elif not trips:
+            await message.reply_text(text.NO_DIRECT_BUS_NEAR)
+        else:
+            await self._reply_with_trips(message, trips, place)
+
+    async def _reply_with_trips(
+        self, message: Message, trips: list[Trip], place: Place | None = None
+    ) -> None:
+        """Show the buses for a trip, or ask which one if there are several."""
+        if len(trips) == 1:
             reply, buttons = await self._show(trips[0].origin, trips[0].destination)
             await message.reply_text(
                 reply, parse_mode=ParseMode.HTML, reply_markup=buttons
             )
         else:
             await message.reply_text(
-                text.CHOOSE_TRIP, reply_markup=_trip_choices(trips[:CHOICES_SHOWN])
+                text.CHOOSE_TRIP,
+                reply_markup=_trip_choices(trips[:CHOICES_SHOWN], place),
             )
 
     async def bus(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -153,26 +209,32 @@ class BusBot:
         else:
             await message.reply_text(text.NO_ROUTE)
 
-    async def nearby(self, update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
+    async def nearby(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Ask where the user is. Telegram allows this only in a direct chat."""
         if (message := update.effective_message) is None:
             return
         if message.chat.type != ChatType.PRIVATE:
             await message.reply_text(text.SHARE_PRIVATELY)
             return
-        button = KeyboardButton("Share my location", request_location=True)
-        await message.reply_text(
-            text.SHARE,
-            reply_markup=ReplyKeyboardMarkup(
-                [[button]], resize_keyboard=True, one_time_keyboard=True
-            ),
-        )
+        if context.chat_data is not None:
+            context.chat_data.pop(GOING_TO, None)
+        await _ask_location(message)
 
-    async def location(self, update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
-        """Show the stops and buses around a location."""
+    async def location(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        """Answer the /go or /nearby that asked for a location."""
         message = update.message
         if message is None or (place := message.location) is None:
             return
+        trip = (context.chat_data or {}).pop(GOING_TO, None)
+        if trip and self._now() < trip[0]:
+            await self._show_trips_from(message, place, *trip[1:])
+        else:
+            await self._show_nearby(message, place)
+
+    async def _show_nearby(self, message: Message, place: Place) -> None:
+        """Show the stops and buses around a place."""
         now = self._now()
         try:
             stops = self._remember(await self._client.stops_near(place))
@@ -330,13 +392,29 @@ def _choices(stops: list[Stop]) -> InlineKeyboardMarkup:
     )
 
 
-def _trip_choices(trips: list[Trip]) -> InlineKeyboardMarkup:
-    """Return a button for each trip."""
+async def _ask_location(message: Message) -> None:
+    """Show a button that shares the user's location."""
+    button = KeyboardButton("Share my location", request_location=True)
+    await message.reply_text(
+        text.SHARE,
+        reply_markup=ReplyKeyboardMarkup(
+            [[button]], resize_keyboard=True, one_time_keyboard=True
+        ),
+    )
+
+
+def _trip_choices(trips: list[Trip], place: Place | None) -> InlineKeyboardMarkup:
+    """Return a button for each trip, with how far away it starts if known."""
+
+    def origin(stop: Stop) -> str:
+        away = f" ({text.distance_text(place, stop)})" if place else ""
+        return stop.name + away
+
     return InlineKeyboardMarkup(
         [
             [
                 InlineKeyboardButton(
-                    f"{trip.origin.name} to {trip.destination.name}",
+                    f"{origin(trip.origin)} to {trip.destination.name}",
                     callback_data=_data(trip.origin, trip.destination),
                 )
             ]
