@@ -17,6 +17,7 @@ from custom_components.mtc_live_tracker.reclaim import (
     ReclaimError,
     RequestDeferredError,
     TripEnd,
+    journey_of,
 )
 from tests.fakes import (
     BROADWAY,
@@ -26,8 +27,7 @@ from tests.fakes import (
     departures_reply,
     live_bus,
     position_reply,
-    route_reply,
-    trip_updates_reply,
+    route_list_reply,
 )
 
 
@@ -219,30 +219,45 @@ async def test_positions_near_a_stop() -> None:
     assert positions["T0002"].trip_id == "7-O-UP-2"
 
 
-async def test_last_stops_ignores_lists_that_may_be_cut_short() -> None:
-    """The feed stops at 25 stops ahead, which is not where the bus ends."""
-    reply = trip_updates_reply(
-        {
-            "100-O-UP-1": ["S1", "S2"],
-            "200-O-UP-1": [f"S{number}" for number in range(25)],
-            "300-O-UP-1": [],
-            "new-M1-T0001-20261231": ["S1", "S2"],
-        }
+async def test_trip_ends_are_asked_for_once_an_hour() -> None:
+    """Every journey's last stop comes from one shared request."""
+    reply = route_list_reply({"100": ("Guindy", 13.0092, 80.2110)})
+    session = FakeSession(FakeResponse(reply))
+    client = make_client(session)
+
+    guindy = TripEnd(name="Guindy", latitude=13.0092, longitude=80.2110)
+    assert await client.trip_ends() == {"100": guindy}
+    assert await client.trip_ends() == {"100": guindy}
+    assert len(session.requests) == 1
+
+
+@pytest.mark.parametrize(
+    ("trip_id", "journey"),
+    [("505-O-DOWN-157741", "505"), ("new-M37157-L1001-20261231", "M37157")],
+)
+def test_journey_of_a_trip(trip_id: str, journey: str) -> None:
+    """Timetabled and extra buses both name their journey."""
+    assert journey_of(trip_id) == journey
+
+
+@pytest.mark.parametrize(
+    ("name", "degrees_north", "ends_here"),
+    [
+        ("Broadway", 0.002, True),  # Another bay, about 220 m away.
+        ("Broadway", 0.004, False),  # Another stop with the same name.
+        ("Broadway Theatre", 0.0, False),
+    ],
+)
+def test_end_must_match_the_stop_by_name_and_place(
+    name: str, degrees_north: float, ends_here: bool
+) -> None:
+    """Different stops in Chennai can share a name."""
+    end = TripEnd(
+        name=name,
+        latitude=BROADWAY.latitude + degrees_north,
+        longitude=BROADWAY.longitude,
     )
-    client = make_client(FakeSession(FakeResponse(reply)))
-
-    assert await client.last_stops() == {"100-O-UP": "S2"}
-
-
-async def test_route_ends() -> None:
-    """Each direction of a route has its own end."""
-    reply = route_reply([("S1", "Guindy"), ("S2", "Velachery")])
-    client = make_client(FakeSession(FakeResponse(reply)))
-
-    assert await client.route_ends("119") == {
-        "S1": TripEnd(stop_id="S1", name="Guindy"),
-        "S2": TripEnd(stop_id="S2", name="Velachery"),
-    }
+    assert BROADWAY.is_end_of(end) is ends_here
 
 
 async def test_unknown_bus_has_no_position() -> None:
@@ -255,18 +270,13 @@ async def test_unknown_bus_has_no_position() -> None:
 async def test_feed_status() -> None:
     """The feed's health and last update are read."""
     client = make_client(
-        FakeSession(
-            FakeResponse(
-                {"ok": False, "input_time": 1798679839, "static_feed_version": "v7"}
-            )
-        )
+        FakeSession(FakeResponse({"ok": False, "input_time": 1798679839}))
     )
 
     status = await client.feed_status()
 
     assert not status.ok
     assert status.updated_at == datetime.fromtimestamp(1798679839, UTC)
-    assert status.timetable == "v7"
 
 
 async def test_stops_share_answers_for_two_minutes() -> None:

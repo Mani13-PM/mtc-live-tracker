@@ -13,11 +13,18 @@ from pytest_homeassistant_custom_component.common import (
 
 from custom_components.mtc_live_tracker.limiter import MAX_REQUESTS
 from custom_components.mtc_live_tracker.reclaim import INDIA
-from tests.fakes import FakeReclaim, departures_reply, live_bus, position_reply
+from tests.fakes import (
+    BROADWAY,
+    FakeReclaim,
+    departures_reply,
+    live_bus,
+    position_reply,
+)
 
 ETAS = [f"sensor.broadway_next_bus_{slot}_eta" for slot in (1, 2, 3)]
 LOCATIONS = [f"device_tracker.broadway_next_bus_{slot}_location" for slot in (1, 2, 3)]
 LIVE_DATA = "binary_sensor.broadway_live_data"
+PERIYAR_NAGAR = ("Periyar Nagar B.T.", 13.1098, 80.2322)
 
 
 def state(hass: HomeAssistant, entity_id: str) -> State:
@@ -55,8 +62,7 @@ async def test_shows_live_buses_and_leaves_spare_slots_unknown(
     reclaim.departures = departures_reply(
         [live_bus(), live_bus(bus="T0002", route="17D", in_min=15)]
     )
-    reclaim.last_stops = {"100-O-UP-9": ["S1", "S2"]}
-    reclaim.route_ends = {"42": [("S2", "Periyar Nagar B.T.")]}
+    reclaim.trip_ends = {"100": PERIYAR_NAGAR}
 
     await set_up(hass, entry)
 
@@ -99,32 +105,59 @@ async def test_leaves_out_buses_that_end_at_the_stop(
     hass: HomeAssistant,
     reclaim: FakeReclaim,
     entry: MockConfigEntry,
-    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Nobody can board a bus that finishes here, even if Reclaim lists it."""
     reclaim.departures = departures_reply(
-        [live_bus(bus="ENDS"), live_bus(bus="GOES", in_min=9), live_bus(bus="NEW")]
+        [live_bus(bus="ENDS"), live_bus(bus="GOES", in_min=9), live_bus(bus="EXTRA")]
     )
     reclaim.nearby = [
         *position_reply("ENDS", trip_id="200-O-DOWN-1")["buses"],
         *position_reply("GOES", trip_id="100-O-UP-1")["buses"],
-        *position_reply("NEW", trip_id="new-M1-NEW-20261231")["buses"],
+        *position_reply("EXTRA", trip_id="new-M1-EXTRA-20261231")["buses"],
     ]
-    reclaim.last_stops = {
-        "200-O-DOWN-5": ["S1", "S00426"],
-        "100-O-UP-5": ["SM3", "S2"],
+    reclaim.trip_ends = {
+        "200": ("Broadway", BROADWAY.latitude, BROADWAY.longitude),
+        "100": PERIYAR_NAGAR,
+        "M1": ("Guindy", 13.0092, 80.2110),
     }
-    reclaim.route_ends = {"42": [("S00426", "Broadway"), ("S2", "Periyar Nagar B.T.")]}
 
     await set_up(hass, entry)
 
     shown = [state(hass, name).attributes for name in ETAS]
-    assert [item.get("fleet_number") for item in shown] == ["NEW", "GOES", None]
+    assert [item.get("fleet_number") for item in shown] == ["EXTRA", "GOES", None]
     assert [item.get("destination") for item in shown] == [
-        None,
+        "Guindy",
         "Periyar Nagar B.T.",
         None,
     ]
+
+
+async def test_destinations_survive_a_missing_route_list(
+    hass: HomeAssistant,
+    reclaim: FakeReclaim,
+    entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Without the list buses still show, and an older list stays in use."""
+    reclaim.departures = departures_reply([live_bus()])
+    reclaim.trip_ends = {"100": PERIYAR_NAGAR}
+    reclaim.failing = {"route_stops.json"}
+    await set_up(hass, entry)
+    assert state(hass, ETAS[0]).state == "8"
+    assert state(hass, ETAS[0]).attributes["destination"] is None
+
+    reclaim.failing = set()
+    await refresh(hass, freezer)
+    assert state(hass, ETAS[0]).attributes["destination"] == "Periyar Nagar B.T."
+
+    reclaim.requests.clear()
+    reclaim.failing = {"route_stops.json"}
+    freezer.tick(timedelta(hours=1))
+    reclaim.feed_updated_at += timedelta(hours=1)
+    reclaim.departures = departures_reply([live_bus(at="07:55")])
+    await refresh(hass, freezer)
+    assert any(url.endswith("route_stops.json") for url, _ in reclaim.requests)
+    assert state(hass, ETAS[0]).attributes["destination"] == "Periyar Nagar B.T."
 
 
 async def test_location_can_be_shown_on_a_map(

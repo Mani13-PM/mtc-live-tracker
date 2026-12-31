@@ -5,6 +5,7 @@ This module does not depend on Home Assistant.
 
 import asyncio
 import json
+import math
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
@@ -16,15 +17,15 @@ from .const import USER_AGENT
 from .limiter import RequestLimiter
 
 API_URL = "https://api.reclaim.city/transit/v1"
-FEED_URL = "https://maps.reclaim.city/mapsv2/rt"
+MAPS_URL = "https://maps.reclaim.city/mapsv2"
 INDIA = timezone(timedelta(hours=5, minutes=30))
 TIMEOUT = ClientTimeout(total=15)
 SHARED_FOR = timedelta(minutes=2)
-LAST_STOPS_SHARED_FOR = timedelta(minutes=30)
-ROUTES_SHARED_FOR = timedelta(days=1)
+TRIP_ENDS_SHARED_FOR = timedelta(hours=1)
 NEARBY_METRES = 5000
-# The live feed lists at most 25 stops ahead, so a list near that may be cut short.
-COMPLETE_BELOW = 23
+# Different stops can share a name, but the bays of one stop are closer than this.
+SAME_STOP_METRES = 300
+METRES_PER_DEGREE = 111_320
 TIMETABLE_MINUTES = 180
 MAX_RESULTS = 100
 
@@ -48,15 +49,19 @@ class Stop:
 
     def is_end_of(self, end: TripEnd) -> bool:
         """Return whether a trip finishes at this stop."""
-        return end.stop_id in self.stop_ids or end.name == self.name
+        north = end.latitude - self.latitude
+        east = (end.longitude - self.longitude) * math.cos(math.radians(self.latitude))
+        metres = math.hypot(north, east) * METRES_PER_DEGREE
+        return end.name == self.name and metres <= SAME_STOP_METRES
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class TripEnd:
     """The last stop of a trip."""
 
-    stop_id: str
     name: str
+    latitude: float
+    longitude: float
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -109,7 +114,6 @@ class FeedStatus:
 
     ok: bool
     updated_at: datetime
-    timetable: str
 
 
 class ReclaimClient:
@@ -173,21 +177,12 @@ class ReclaimClient:
 
     async def feed_status(self) -> FeedStatus:
         """Return the health of the MTC live feed."""
-        return await self._get_shared(f"{FEED_URL}/status.json", {}, _feed_status)
+        return await self._get_shared(f"{MAPS_URL}/rt/status.json", {}, _feed_status)
 
-    async def last_stops(self) -> Mapping[str, str]:
-        """Return the last stop ID of each journey running now, where it is known."""
+    async def trip_ends(self) -> Mapping[str, TripEnd]:
+        """Return where every journey ends."""
         return await self._get_shared(
-            f"{FEED_URL}/trip_updates.json", {}, _last_stops, LAST_STOPS_SHARED_FOR
-        )
-
-    async def route_ends(self, route: str) -> Mapping[str, TripEnd]:
-        """Return the stops where trips on a route end, by stop ID."""
-        return await self._get_shared(
-            f"{API_URL}/route",
-            {"system": "mtc", "route": route, "limit_stops": "200"},
-            _route_ends,
-            ROUTES_SHARED_FOR,
+            f"{MAPS_URL}/data/route_stops.json", {}, _trip_ends, TRIP_ENDS_SHARED_FOR
         )
 
     async def _get_shared[T](
@@ -227,7 +222,7 @@ class ReclaimClient:
                     self._limiter.back_off(_retry_after(response))
                 if response.status != 200:
                     raise ReclaimError(f"Reclaim returned HTTP {response.status}")
-                # The live feed is several megabytes, so read it outside the event loop.
+                # The route list is large, so read it outside the event loop.
                 data = await asyncio.to_thread(json.loads, await response.read())
         except (ClientError, TimeoutError, ValueError) as err:
             raise ReclaimError("Cannot reach Reclaim") from err
@@ -237,12 +232,12 @@ class ReclaimClient:
         return data
 
 
-def journey_of(trip_id: str) -> str | None:
-    """Return the part of a trip ID that names the journey, without the departure.
+def journey_of(trip_id: str) -> str:
+    """Return the part of a trip ID that names the journey in the route list.
 
-    Trips that are not in the timetable have no lasting journey.
+    Extra buses, which are not in the timetable, have "new-" before it.
     """
-    return None if trip_id.startswith("new-") else trip_id.rpartition("-")[0] or None
+    return trip_id.removeprefix("new-").partition("-")[0]
 
 
 def _parse[T](parser: Callable[[Mapping[str, Any]], T], data: Mapping[str, Any]) -> T:
@@ -325,29 +320,18 @@ def _positions(data: Mapping[str, Any], now: datetime) -> dict[str, BusPosition]
     }
 
 
-def _last_stops(data: Mapping[str, Any]) -> dict[str, str]:
+def _trip_ends(data: Mapping[str, Any]) -> dict[str, TripEnd]:
     ends = {}
-    for entity in data["entity"]:
-        trip = entity["tripUpdate"]
-        stops = trip.get("stopTimeUpdate", [])
-        journey = journey_of(trip["trip"]["tripId"])
-        if journey and 0 < len(stops) < COMPLETE_BELOW:
-            ends[journey] = stops[-1]["stopId"]
+    for journey, route in data.items():
+        _, name, latitude, longitude = route["d"][0]["s"][-1]
+        ends[journey] = TripEnd(name=name, latitude=latitude, longitude=longitude)
     return ends
-
-
-def _route_ends(data: Mapping[str, Any]) -> dict[str, TripEnd]:
-    lasts = [direction["stops"][-1] for direction in data["directions"]]
-    return {
-        stop["id"]: TripEnd(stop_id=stop["id"], name=stop["name"]) for stop in lasts
-    }
 
 
 def _feed_status(data: Mapping[str, Any]) -> FeedStatus:
     return FeedStatus(
         ok=data["ok"],
         updated_at=datetime.fromtimestamp(data["input_time"], UTC),
-        timetable=data["static_feed_version"],
     )
 
 
