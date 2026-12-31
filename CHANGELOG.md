@@ -11,4 +11,5 @@
 - A "Going to" setting that shows only buses that stop where you are going
 - A ready-made alert for when a bus is close
 - A setup guide
-- Route numbers on map markers
+- Route numbers on map markers, in the colour of the bus type
+- Estimated speed of each bus

@@ -63,9 +63,12 @@ class NextBusEntity(MtcEntity):
             return None
         now = dt_util.utcnow()
         age = item.gps_age(now)
+        stale = item.is_stale(now)
         return {
             "route": item.bus.route,
+            "bus_type": item.bus_type.label if item.bus_type else None,
             "fleet_number": item.bus.fleet_number,
+            "speed_kmh": None if stale else item.speed_kmh,
             "gps_age_minutes": None if age is None else round(age.total_seconds() / 60),
-            "stale": item.is_stale(now),
+            "stale": stale,
         }

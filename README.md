@@ -56,13 +56,29 @@ To change the settings later, open the stop under **Settings** > **Devices & ser
 
 | Entity | What it shows |
 |---|---|
-| Next bus 1, 2 and 3 ETA | Minutes until the bus arrives, with its route, destination, number plate, delay and GPS age |
+| Next bus 1, 2 and 3 ETA | Minutes until the bus arrives, with its route, destination, number plate, bus type, speed, delay and GPS age |
 | Next bus 1, 2 and 3 location | The last GPS position of the same bus |
 | Live data | Whether live MTC data is working |
 
 Bus 1 is always the next to arrive. Once it has passed, the others move up.
 
-To see the buses on a map, open **Map** in the menu and select the **Devices** tab. Each marker shows its route number. To keep only your buses in view, add a [map card](https://www.home-assistant.io/dashboards/map/) to a dashboard and choose the three location entities.
+To see the buses on a map, open **Map** in the menu and select the **Devices** tab. Each marker shows its route number, in the colour of its bus type:
+
+| Colour | Bus type |
+|---|---|
+| Pink | Ordinary |
+| Purple | Low floor |
+| Orange | Deluxe |
+| Yellow | Express |
+| Grey | Small bus |
+| Light pink | Ladies only |
+| Green | Electric, with or without AC |
+| Gold | Premium |
+| Blue | Not known |
+
+These are the colours of [Reclaim's map](https://mtc.reclaimchennai.city/), except blue. Select a marker to see the bus's speed. MTC does not send speeds, so this is an estimate: the average between the bus's last two GPS reports, which are usually about 3 minutes apart.
+
+To keep only your buses in view, add a [map card](https://www.home-assistant.io/dashboards/map/) to a dashboard and choose the three location entities.
 
 ## Get an alert when your bus is close
 
