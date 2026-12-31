@@ -1,6 +1,7 @@
 """Answers the bot's commands and buttons."""
 
 import logging
+import re
 from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -23,6 +24,7 @@ from custom_components.mtc_live_tracker.reclaim import (
     ReclaimError,
     RequestDeferredError,
     Stop,
+    Trip,
 )
 from custom_components.mtc_live_tracker.speed import SpeedEstimator
 
@@ -33,6 +35,7 @@ _LOGGER = logging.getLogger(__name__)
 type App = Application[Any, Any, Any, Any, Any, Any]
 
 BUSES_SHOWN = 5
+CHOICES_SHOWN = 10
 # People at the same stop share an answer, which saves requests to Reclaim.
 BOARD_SHARED_FOR = timedelta(seconds=30)
 
@@ -49,14 +52,15 @@ class BusBot:
         self._client = client
         self._now = now
         self._speeds = SpeedEstimator()
-        self._boards: dict[Stop, tuple[datetime, Board]] = {}
-        # Buttons carry only a stop ID, because Telegram limits their size.
+        self._boards: dict[tuple[Stop, frozenset[str]], tuple[datetime, Board]] = {}
+        # Buttons carry only stop IDs, because Telegram limits their size.
         self._stops: dict[str, Stop] = {}
 
     def add_to(self, app: App) -> None:
         """Connect the commands and buttons."""
         app.add_handler(CommandHandler(["start", "help"], self.help))
         app.add_handler(CommandHandler("stop", self.stop))
+        app.add_handler(CommandHandler("go", self.go))
         app.add_handler(CallbackQueryHandler(self.press))
 
     async def help(self, update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
@@ -73,11 +77,10 @@ class BusBot:
             await message.reply_text(text.NO_NAME)
             return
         try:
-            stops = await self._client.search_stops(name)
+            stops = await self._search(name)
         except ReclaimError as err:
             await message.reply_text(_problem(err))
             return
-        self._stops |= {stop.stop_ids[0]: stop for stop in stops}
         if not stops:
             await message.reply_text(text.NO_MATCH)
         elif len(stops) == 1:
@@ -88,15 +91,53 @@ class BusBot:
         else:
             await message.reply_text(text.CHOOSE, reply_markup=_choices(stops))
 
+    async def go(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Show the buses from one stop that go on to another."""
+        if (message := update.effective_message) is None:
+            return
+        names = re.split(r"\s+to\s+", " ".join(context.args or ()), flags=re.IGNORECASE)
+        if len(names) != 2:
+            await message.reply_text(text.NO_TRIP)
+            return
+        try:
+            origins, destinations = [await self._search(name) for name in names]
+            trips = await self._client.direct_trips(
+                _exact(origins, names[0]), _exact(destinations, names[1])
+            ) or await self._client.direct_trips(origins, destinations)
+        except ReclaimError as err:
+            await message.reply_text(_problem(err))
+            return
+        if not origins or not destinations:
+            await message.reply_text(text.NO_MATCH)
+        elif not trips:
+            await message.reply_text(text.NO_DIRECT_BUS)
+        elif len(trips) == 1:
+            reply, buttons = await self._show(trips[0].origin, trips[0].destination)
+            await message.reply_text(
+                reply, parse_mode=ParseMode.HTML, reply_markup=buttons
+            )
+        else:
+            await message.reply_text(
+                text.CHOOSE_TRIP, reply_markup=_trip_choices(trips[:CHOICES_SHOWN])
+            )
+
+    async def _search(self, name: str) -> list[Stop]:
+        """Find stops by name, and remember them for the buttons."""
+        stops = await self._client.search_stops(name)
+        self._stops |= {stop.stop_ids[0]: stop for stop in stops}
+        return stops
+
     async def press(self, update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
         """Show the stop on a button, in place of the message it was under."""
         if (query := update.callback_query) is None:
             return
         await query.answer()
-        if (stop := self._stops.get(query.data or "")) is None:
+        stops = [self._stops.get(part) for part in (query.data or "").split(">")]
+        known = [stop for stop in stops if stop]
+        if len(known) < len(stops):
             await query.edit_message_text(text.EXPIRED)
             return
-        reply, buttons = await self._show(stop)
+        reply, buttons = await self._show(*known)
         try:
             await query.edit_message_text(
                 reply, parse_mode=ParseMode.HTML, reply_markup=buttons
@@ -106,28 +147,47 @@ class BusBot:
             if "not modified" not in err.message:
                 raise
 
-    async def _show(self, stop: Stop) -> tuple[str, InlineKeyboardMarkup]:
-        """Return the message about a stop, with a button to refresh it."""
+    async def _show(
+        self, stop: Stop, destination: Stop | None = None
+    ) -> tuple[str, InlineKeyboardMarkup]:
+        """Return the message about a stop or trip, with a button to refresh it."""
         try:
-            reply = text.board_text(stop, await self._board(stop), self._now())
+            names: frozenset[str] = frozenset()
+            if destination:
+                trips = await self._client.direct_trips([stop], [destination])
+                names = frozenset().union(*(trip.destination_names for trip in trips))
+            if destination and not names:
+                reply = text.NO_DIRECT_BUS
+            else:
+                board = await self._board(stop, names)
+                reply = text.board_text(stop, board, self._now(), destination)
         except ReclaimError as err:
             reply = _problem(err)
-        refresh = InlineKeyboardButton("Refresh", callback_data=stop.stop_ids[0])
+        refresh = InlineKeyboardButton(
+            "Refresh", callback_data=_data(stop, destination)
+        )
         return reply, InlineKeyboardMarkup([[refresh]])
 
-    async def _board(self, stop: Stop) -> Board:
+    async def _board(self, stop: Stop, destinations: frozenset[str]) -> Board:
         """Return the next buses, from a recent answer if there is one."""
         now = self._now()
         self._boards = {
             saved: entry for saved, entry in self._boards.items() if now < entry[0]
         }
-        if stop in self._boards:
-            return self._boards[stop][1]
+        key = (stop, destinations)
+        if key in self._boards:
+            return self._boards[key][1]
         feed = await self._client.feed_status()
         departures = await self._client.departures(stop)
-        finder = BusFinder(self._client, stop, speeds=self._speeds, limit=BUSES_SHOWN)
+        finder = BusFinder(
+            self._client,
+            stop,
+            speeds=self._speeds,
+            limit=BUSES_SHOWN,
+            destinations=destinations,
+        )
         board = Board(next_buses=await finder.find(departures.live), feed=feed)
-        self._boards[stop] = (now + BOARD_SHARED_FOR, board)
+        self._boards[key] = (now + BOARD_SHARED_FOR, board)
         return board
 
 
@@ -147,6 +207,31 @@ def _choices(stops: list[Stop]) -> InlineKeyboardMarkup:
             for stop in stops
         ]
     )
+
+
+def _trip_choices(trips: list[Trip]) -> InlineKeyboardMarkup:
+    """Return a button for each trip."""
+    return InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton(
+                    f"{trip.origin.name} to {trip.destination.name}",
+                    callback_data=_data(trip.origin, trip.destination),
+                )
+            ]
+            for trip in trips
+        ]
+    )
+
+
+def _data(stop: Stop, destination: Stop | None) -> str:
+    """Return what a button carries, to find its stops again."""
+    return ">".join(place.stop_ids[0] for place in (stop, destination) if place)
+
+
+def _exact(stops: list[Stop], name: str) -> list[Stop]:
+    """Return the stops with exactly this name, or all of them if there are none."""
+    return [stop for stop in stops if stop.name.casefold() == name.casefold()] or stops
 
 
 def _problem(err: ReclaimError) -> str:

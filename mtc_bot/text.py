@@ -9,28 +9,45 @@ from custom_components.mtc_live_tracker.reclaim import INDIA, Stop
 
 HELP = (
     "See the next live MTC buses at your stop in Chennai.\n\n"
-    "Send /stop and the name of a stop, such as:\n/stop Velachery\n\n"
+    "All buses at a stop:\n/stop Velachery\n\n"
+    "Only buses that go where you are going:\n/go Adyar B.T. to Velachery\n\n"
     "This bot is unofficial. It is not affiliated with MTC or Reclaim."
 )
 NO_NAME = "Which stop? Send its name too, such as:\n/stop Velachery"
+NO_TRIP = "From where to where? Send both, such as:\n/go Adyar B.T. to Velachery"
 NO_MATCH = "No MTC stop matches that name. Try another spelling."
 CHOOSE = "Which stop do you mean?"
-EXPIRED = "That button is too old. Please send /stop and the name again."
+CHOOSE_TRIP = "Which trip do you mean? If yours is missing, use a longer name."
+NO_DIRECT_BUS = (
+    "I know of no MTC bus that goes there without a change. "
+    "Try another stop nearby, or /stop to see every bus."
+)
+EXPIRED = "That button is too old. Please send the command again."
 BUSY = "Too many people are asking right now. Please try again in a minute."
 FAILED = "Could not get live bus data. Please try again in a few minutes."
 
 
-def board_text(stop: Stop, board: Board, now: datetime) -> str:
-    """Return the next buses at a stop."""
+def board_text(
+    stop: Stop, board: Board, now: datetime, destination: Stop | None = None
+) -> str:
+    """Return the next buses at a stop, which may be only those to a place."""
     name = f"<b>{escape(stop.name)}</b>"
+    if destination:
+        name += f" to <b>{escape(destination.name)}</b>"
     if not board.is_live(now):
         return f"{name}\n\nLive MTC bus data is down right now. Please try again later."
     buses = [_bus_text(item, now) for item in board.next_buses]
+    if destination:
+        buses = [
+            text if item.end else f"{text}\nIts route is not known, so check first."
+            for text, item in zip(buses, board.next_buses, strict=True)
+        ]
+    nothing = f"No live buses {'going there' if destination else 'to show'}."
     footer = (
         f"Updated at {now.astimezone(INDIA):%H:%M}. "
         f"Times and speeds are estimates.\n{ATTRIBUTION}"
     )
-    return "\n\n".join([name, *(buses or ["No live buses to show."]), footer])
+    return "\n\n".join([name, *(buses or [nothing]), footer])
 
 
 def _bus_text(item: NextBus, now: datetime) -> str:

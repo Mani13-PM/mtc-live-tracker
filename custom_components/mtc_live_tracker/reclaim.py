@@ -83,6 +83,16 @@ type Route = tuple[RouteStop, ...]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class Trip:
+    """Two stops that a bus joins without a change."""
+
+    origin: Stop
+    destination: Stop
+    # The route list can have several names for one stop.
+    destination_names: frozenset[str]
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class LiveBus:
     """A real bus predicted to reach a stop.
 
@@ -207,6 +217,14 @@ class ReclaimClient:
     async def destinations_from(self, stop: Stop) -> list[str]:
         """Return the names of the stops that buses from a stop go on to."""
         return await asyncio.to_thread(_destinations, await self.routes(), stop)
+
+    async def direct_trips(
+        self, origins: Collection[Stop], destinations: Collection[Stop]
+    ) -> list[Trip]:
+        """Return the pairs of these stops that a bus joins without a change."""
+        return await asyncio.to_thread(
+            _direct_trips, await self.routes(), origins, destinations
+        )
 
     async def _get_shared[T](
         self,
@@ -380,13 +398,39 @@ def _routes(data: Mapping[str, Any]) -> dict[str, Route]:
 
 
 def _destinations(routes: Mapping[str, Route], stop: Stop) -> list[str]:
+    return sorted({place.name for place in _places_after(routes, stop)} - {stop.name})
+
+
+def _direct_trips(
+    routes: Mapping[str, Route],
+    origins: Collection[Stop],
+    destinations: Collection[Stop],
+) -> list[Trip]:
+    trips = []
+    for origin in origins:
+        places = _places_after(routes, origin)
+        for destination in destinations:
+            names = {place.name for place in places if destination.includes(place)}
+            names = names or {p.name for p in places if destination.is_near(p)}
+            if names and destination.name != origin.name:
+                trips.append(
+                    Trip(
+                        origin=origin,
+                        destination=destination,
+                        destination_names=frozenset(names),
+                    )
+                )
+    return trips
+
+
+def _places_after(routes: Mapping[str, Route], stop: Stop) -> set[RouteStop]:
+    """Return everywhere that buses go on to from a stop."""
     calling = [route for route in routes.values() if any(map(stop.includes, route))]
-    names = {
-        place.name
+    return {
+        place
         for route in calling or routes.values()
         for place in stop.later_stops(route)
     }
-    return sorted(names - {stop.name})
 
 
 def _feed_status(data: Mapping[str, Any]) -> FeedStatus:

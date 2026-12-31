@@ -24,6 +24,7 @@ async def start_up(app: App) -> None:
     await app.bot.set_my_commands(
         [
             BotCommand("stop", "Next buses at a stop"),
+            BotCommand("go", "Next buses from one stop to another"),
             BotCommand("help", "How to use this bot"),
         ]
     )
