@@ -11,15 +11,18 @@ from homeassistant.bootstrap import async_setup_hass
 from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.template import Template
 from homeassistant.runner import RuntimeConfig
+from homeassistant.util import yaml as yaml_util
 
 from custom_components.mtc_live_tracker.const import DOMAIN
 
 BLUEPRINT = Path("blueprints/automation/mtc_live_tracker/bus_is_close.yaml")
+CARD = Path("dashboards/next_buses.yaml").read_text(encoding="utf-8")
 
 
 async def test_add_a_stop_and_an_alert(tmp_path: Path) -> None:
-    """A user can add Velachery, choose where to go, and use the alert."""
+    """A user can add Velachery, and use the dashboard card and the alert."""
     (tmp_path / "configuration.yaml").write_text("automation: !include alerts.yaml\n")
     alerts = tmp_path / "alerts.yaml"
     alerts.write_text("[]\n")
@@ -50,6 +53,11 @@ async def test_add_a_stop_and_an_alert(tmp_path: Path) -> None:
         assert live.state == "on"
         etas = hass.states.async_all("sensor")
         assert len([eta for eta in etas if "next_bus" in eta.entity_id]) == 3
+
+        card = yaml_util.parse_yaml(CARD)
+        assert isinstance(card, dict)
+        text = Template(card["cards"][1]["content"], hass).async_render()
+        assert "**Velachery to Thiruvanmiyur**" in text
 
         (device,) = dr.async_entries_for_config_entry(
             dr.async_get(hass), entry.entry_id

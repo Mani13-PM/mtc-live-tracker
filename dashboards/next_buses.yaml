@@ -1,0 +1,46 @@
+type: vertical-stack
+cards:
+  - type: map
+    show_all: true
+    auto_fit: true
+    aspect_ratio: "1"
+  - type: markdown
+    title: Next MTC buses
+    content: |-
+      {%- set colours = {
+        'Ordinary': '#d9468f',
+        'Low floor': '#6b3fc2',
+        'Deluxe': '#e8772e',
+        'Express': '#d4b106',
+        'Small bus': '#5f6b7a',
+        'Ladies only': '#f490b8',
+        'Electric': '#1f9d55',
+        'Electric AC': '#1f9d55',
+        'Premium': '#a8823a',
+        'Type not known': '#0b57a4',
+      } %}
+      {%- set etas = integration_entities('mtc_live_tracker') | select('match', 'sensor') | sort %}
+      {%- for stop in etas | map('device_id') | unique %}
+
+      **{{ device_attr(stop, 'name_by_user') or device_attr(stop, 'name') }}**
+
+      {%- for eta in etas if device_id(eta) == stop and state_attr(eta, 'route') %}
+      {%- set type = state_attr(eta, 'bus_type') or 'Type not known' %}
+      {%- set end = state_attr(eta, 'destination') %}
+      {%- set speed = state_attr(eta, 'estimated_speed_kmh') %}
+
+      <font color="{{ colours[type] }}">⬤</font> **{{ state_attr(eta, 'route') }}**{{ ' to ' ~ end if end }}: **{{ states(eta) }} min**
+      {{ type }}, estimated speed {{ 'not known yet' if speed is none else speed ~ ' km/h' }}
+
+      {%- else %}
+
+      No live buses to show.
+
+      {%- endfor %}
+      {%- endfor %}
+
+      ---
+
+      {% for type, colour in colours.items() -%}
+      <font color="{{ colour }}">⬤</font>&nbsp;{{ type | replace(' ', '&nbsp;') }}&emsp;
+      {%- endfor %}

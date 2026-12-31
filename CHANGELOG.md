@@ -13,3 +13,4 @@
 - A setup guide
 - Route numbers on map markers, in the colour of the bus type
 - Estimated speed of each bus, averaged between its last two GPS reports
+- A ready-made dashboard card with a map, estimated speeds and a colour legend
