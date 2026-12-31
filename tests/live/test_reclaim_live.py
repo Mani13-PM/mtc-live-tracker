@@ -2,7 +2,7 @@
 
 from aiohttp import ClientSession
 
-from custom_components.mtc_live_tracker.reclaim import ReclaimClient
+from custom_components.mtc_live_tracker.reclaim import ReclaimClient, journey_of
 
 
 async def test_reclaim_format() -> None:
@@ -17,3 +17,10 @@ async def test_reclaim_format() -> None:
         assert departures.scheduled
         assert departures.live
         assert await client.bus_position(departures.live[0].fleet_number)
+
+        nearby = await client.positions_near(velachery)
+        trips = [bus.trip_id for bus in nearby.values() if bus.trip_id]
+        ends = await client.trip_ends()
+        known = sum(journey_of(trip) in ends for trip in trips)
+        assert trips
+        assert known >= 0.9 * len(trips)

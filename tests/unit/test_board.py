@@ -53,8 +53,6 @@ def test_feed_is_live_only_when_healthy_and_current(
     ok: bool, seconds: int, live: bool
 ) -> None:
     """A fault or a feed older than five minutes means no live data."""
-    feed = FeedStatus(
-        ok=ok, updated_at=NOW - timedelta(seconds=seconds), timetable="v1"
-    )
+    feed = FeedStatus(ok=ok, updated_at=NOW - timedelta(seconds=seconds))
 
     assert Board(next_buses=(), feed=feed).is_live(NOW) is live

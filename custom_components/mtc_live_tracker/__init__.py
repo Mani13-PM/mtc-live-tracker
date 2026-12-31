@@ -6,7 +6,6 @@ from homeassistant.core import HomeAssistant
 from .coordinator import (
     MtcConfigEntry,
     MtcCoordinator,
-    async_get_finder,
     get_client,
 )
 
@@ -15,9 +14,7 @@ PLATFORMS = [Platform.BINARY_SENSOR, Platform.DEVICE_TRACKER, Platform.SENSOR]
 
 async def async_setup_entry(hass: HomeAssistant, entry: MtcConfigEntry) -> bool:
     """Set up one stop."""
-    coordinator = MtcCoordinator(
-        hass, entry, get_client(hass), await async_get_finder(hass)
-    )
+    coordinator = MtcCoordinator(hass, entry, get_client(hass))
     # Set up even during an outage, so that "Live data" can report it.
     await coordinator.async_refresh()
     entry.runtime_data = coordinator

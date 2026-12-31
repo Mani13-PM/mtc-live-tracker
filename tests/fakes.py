@@ -97,28 +97,11 @@ def position_reply(fleet_number: str, **changes: Any) -> dict[str, Any]:
     return {"buses": [bus | changes]}
 
 
-def trip_updates_reply(trips: dict[str, list[str]]) -> dict[str, Any]:
-    """Return the live feed, given the stops ahead on each trip."""
+def route_list_reply(ends: dict[str, tuple[str, float, float]]) -> dict[str, Any]:
+    """Return the route list, given the name and place of each journey's last stop."""
     return {
-        "entity": [
-            {
-                "tripUpdate": {
-                    "trip": {"tripId": trip_id},
-                    "stopTimeUpdate": [{"stopId": stop_id} for stop_id in stop_ids],
-                }
-            }
-            for trip_id, stop_ids in trips.items()
-        ]
-    }
-
-
-def route_reply(ends: list[tuple[str, str]]) -> dict[str, Any]:
-    """Return a route, given the stop ID and name of the end of each direction."""
-    return {
-        "directions": [
-            {"stops": [{"id": "FIRST", "name": "First"}, {"id": stop_id, "name": name}]}
-            for stop_id, name in ends
-        ]
+        journey: {"sn": "42", "d": [{"s": [["a1", "First", 13.0, 80.0], ["b2", *end]]}]}
+        for journey, end in ends.items()
     }
 
 
@@ -135,9 +118,7 @@ class FakeReclaim(FakeSession):
         self.feed_updated_at = NOW
         self.failing: set[str] = set()
         self.nearby: list[dict[str, Any]] = []
-        self.last_stops: dict[str, list[str]] = {}
-        self.route_ends: dict[str, list[tuple[str, str]]] = {}
-        self.timetable = "2026-12-27"
+        self.trip_ends: dict[str, tuple[str, float, float]] = {}
 
     def get(self, url: str, **options: Any) -> FakeResponse:
         """Return the reply for this address."""
@@ -156,15 +137,11 @@ class FakeReclaim(FakeSession):
             return FakeResponse(
                 self.positions.get(fleet_number, position_reply(fleet_number))
             )
-        if page == "trip_updates.json":
-            return FakeResponse(trip_updates_reply(self.last_stops))
-        if page == "route":
-            ends = self.route_ends.get(options["params"]["route"], [])
-            return FakeResponse(route_reply(ends))
+        if page == "route_stops.json":
+            return FakeResponse(route_list_reply(self.trip_ends))
         return FakeResponse(
             {
                 "ok": self.feed_ok,
                 "input_time": self.feed_updated_at.timestamp(),
-                "static_feed_version": self.timetable,
             }
         )
