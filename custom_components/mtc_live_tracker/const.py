@@ -1,7 +1,7 @@
 """Constants for Chennai MTC Live Tracker."""
 
 DOMAIN = "mtc_live_tracker"
-VERSION = "0.1.0"
+VERSION = "0.1.0-beta.1"
 USER_AGENT = (
     f"mtc-live-tracker/{VERSION} (+https://github.com/Mani13-PM/mtc-live-tracker)"
 )
