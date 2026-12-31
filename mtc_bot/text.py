@@ -1,20 +1,29 @@
 """Writes the bot's messages, as Telegram's HTML."""
 
+from collections import defaultdict
+from collections.abc import Collection, Sequence
 from datetime import datetime
 from html import escape
 
-from custom_components.mtc_live_tracker.board import Board, NextBus
+from custom_components.mtc_live_tracker.board import STALE_AFTER, Board, NextBus
 from custom_components.mtc_live_tracker.const import ATTRIBUTION
+from custom_components.mtc_live_tracker.finder import RouteBus
 from custom_components.mtc_live_tracker.reclaim import INDIA, Stop
+from custom_components.mtc_live_tracker.speed import SpeedEstimator
+
+DIRECTIONS_SHOWN = 8
+BUSES_EACH_WAY = 5
 
 HELP = (
     "See the next live MTC buses at your stop in Chennai.\n\n"
     "All buses at a stop:\n/stop Velachery\n\n"
     "Only buses that go where you are going:\n/go Adyar B.T. to Velachery\n\n"
+    "Where the buses on a route are:\n/bus 91R\n\n"
     "This bot is unofficial. It is not affiliated with MTC or Reclaim."
 )
 NO_NAME = "Which stop? Send its name too, such as:\n/stop Velachery"
 NO_TRIP = "From where to where? Send both, such as:\n/go Adyar B.T. to Velachery"
+NO_ROUTE = "Which route? Send its number too, such as:\n/bus 91R"
 NO_MATCH = "No MTC stop matches that name. Try another spelling."
 CHOOSE = "Which stop do you mean?"
 CHOOSE_TRIP = "Which trip do you mean? If yours is missing, use a longer name."
@@ -27,6 +36,9 @@ BUSY = "Too many people are asking right now. Please try again in a minute."
 FAILED = "Could not get live bus data. Please try again in a few minutes."
 
 
+DOWN = "Live MTC bus data is down right now. Please try again later."
+
+
 def board_text(
     stop: Stop, board: Board, now: datetime, destination: Stop | None = None
 ) -> str:
@@ -35,7 +47,7 @@ def board_text(
     if destination:
         name += f" to <b>{escape(destination.name)}</b>"
     if not board.is_live(now):
-        return f"{name}\n\nLive MTC bus data is down right now. Please try again later."
+        return f"{name}\n\n{DOWN}"
     buses = [_bus_text(item, now) for item in board.next_buses]
     if destination:
         buses = [
@@ -43,11 +55,58 @@ def board_text(
             for text, item in zip(buses, board.next_buses, strict=True)
         ]
     nothing = f"No live buses {'going there' if destination else 'to show'}."
-    footer = (
+    return "\n\n".join([name, *(buses or [nothing]), _footer(now)])
+
+
+def unknown_route_text(number: str, others: Collection[str]) -> str:
+    """Return the closest route numbers, if there are any."""
+    reply = f"MTC has no route {escape(number)} that I know of."
+    if others:
+        reply += f" Do you mean {', '.join(map(escape, others))}?"
+    return reply
+
+
+def route_text(
+    number: str, buses: Sequence[RouteBus], speeds: SpeedEstimator, now: datetime
+) -> str:
+    """Return where the buses on a route are, for each place they go to."""
+    directions = defaultdict(list)
+    for bus in buses:
+        if now - bus.position.fixed_at <= STALE_AFTER:
+            directions[bus.end.name].append(bus)
+    parts = [f"<b>Route {escape(number)}</b>"]
+    busiest = sorted(directions.items(), key=lambda item: -len(item[1]))
+    for end, going in busiest[:DIRECTIONS_SHOWN]:
+        lines = [f"To <b>{escape(end)}</b>"]
+        lines += [_position_text(bus, speeds, now) for bus in going[:BUSES_EACH_WAY]]
+        if (more := len(going) - BUSES_EACH_WAY) > 0:
+            lines.append(f"and {more} more further back")
+        parts.append("\n".join(lines))
+    if not directions:
+        parts.append("No live buses right now.")
+    return "\n\n".join([*parts, _footer(now)])
+
+
+def _position_text(bus: RouteBus, speeds: SpeedEstimator, now: datetime) -> str:
+    """Return one line about where a bus is."""
+    position = bus.position
+    minutes = max(round((now - position.fixed_at).total_seconds() / 60), 0)
+    speed = speeds.speed_of(position.fleet_number)
+    details = [
+        f"Near {escape(bus.near.name)}",
+        f"{minutes} min ago",
+        None if speed is None else f"estimated speed {speed} km/h",
+        escape(position.plate) if position.plate else None,
+    ]
+    return "• " + ", ".join(filter(None, details))
+
+
+def _footer(now: datetime) -> str:
+    """Return the lines under every answer with live data."""
+    return (
         f"Updated at {now.astimezone(INDIA):%H:%M}. "
         f"Times and speeds are estimates.\n{ATTRIBUTION}"
     )
-    return "\n\n".join([name, *(buses or [nothing]), footer])
 
 
 def _bus_text(item: NextBus, now: datetime) -> str:

@@ -5,6 +5,7 @@ This module does not depend on Home Assistant.
 
 from collections.abc import Awaitable, Collection, Mapping
 from contextlib import suppress
+from dataclasses import dataclass
 
 from .board import NextBus
 from .reclaim import (
@@ -13,10 +14,47 @@ from .reclaim import (
     ReclaimClient,
     ReclaimError,
     Route,
+    RouteList,
+    RouteStop,
     Stop,
     journey_of,
+    metres_between,
 )
 from .speed import SpeedEstimator
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class RouteBus:
+    """A live bus somewhere along its route."""
+
+    position: BusPosition
+    near: RouteStop
+    stops_left: int
+    end: RouteStop
+
+
+def buses_on_route(
+    number: str, routes: RouteList, fleet: Mapping[str, BusPosition]
+) -> list[RouteBus]:
+    """Return the live buses with a route number, the closest to its end first."""
+    found = []
+    for position in fleet.values():
+        journey = journey_of(position.trip_id or "")
+        if routes.numbers.get(journey) != number:
+            continue
+        stops = routes.stops[journey]
+        nearest = min(
+            range(len(stops)), key=lambda n: metres_between(position, stops[n])
+        )
+        found.append(
+            RouteBus(
+                position=position,
+                near=stops[nearest],
+                stops_left=len(stops) - 1 - nearest,
+                end=stops[-1],
+            )
+        )
+    return sorted(found, key=lambda bus: bus.stops_left)
 
 
 class BusFinder:

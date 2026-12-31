@@ -96,6 +96,7 @@ def position_reply(fleet_number: str, **changes: Any) -> dict[str, Any]:
         "lon": 80.2,
         "fix_age_s": 90,
         "trip_id": "100-O-UP-1",
+        "plate": "TN00XX0001",
     }
     return {"buses": [bus | changes]}
 
@@ -111,6 +112,7 @@ def fleet_reply(buses: list[dict[str, Any]]) -> dict[str, Any]:
                         "wheelchairAccessible": "WHEELCHAIR_ACCESSIBLE"
                         if bus.get("low_floor")
                         else "WHEELCHAIR_INACCESSIBLE",
+                        "licensePlate": bus["plate"],
                     },
                     "position": {"latitude": bus["lat"], "longitude": bus["lon"]},
                     "timestamp": str(int(NOW.timestamp()) - bus["fix_age_s"]),
@@ -124,12 +126,13 @@ def fleet_reply(buses: list[dict[str, Any]]) -> dict[str, Any]:
 
 def route_list_reply(
     routes: dict[str, list[tuple[str, float, float]]],
+    numbers: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Return the route list: every journey calls at Broadway, then these stops."""
     broadway = (BROADWAY.name, BROADWAY.latitude, BROADWAY.longitude)
     return {
         journey: {
-            "sn": "42",
+            "sn": (numbers or {}).get(journey, "42"),
             "d": [{"s": [[str(place), *place] for place in (broadway, *later)]}],
         }
         for journey, later in routes.items()
@@ -153,6 +156,7 @@ class FakeReclaim(FakeSession):
         self.failing: set[str] = set()
         self.nearby: list[dict[str, Any]] = []
         self.routes: dict[str, list[tuple[str, float, float]]] = {}
+        self.numbers: dict[str, str] = {}
 
     def get(self, url: str, **options: Any) -> FakeResponse:
         """Return the reply for this address."""
@@ -170,7 +174,7 @@ class FakeReclaim(FakeSession):
         if page == "vehicle_positions.json":
             return FakeResponse(fleet_reply(self.fleet))
         if page == "route_stops.json":
-            return FakeResponse(route_list_reply(self.routes))
+            return FakeResponse(route_list_reply(self.routes, self.numbers))
         return FakeResponse(
             {
                 "ok": self.feed_ok,

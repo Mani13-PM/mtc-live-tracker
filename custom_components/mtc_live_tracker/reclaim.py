@@ -9,7 +9,7 @@ import math
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Protocol
 
 from aiohttp import ClientError, ClientResponse, ClientSession, ClientTimeout
 
@@ -38,6 +38,23 @@ class RequestDeferredError(ReclaimError):
     """The request must wait its turn, to stay inside Reclaim's limits."""
 
 
+class Place(Protocol):
+    """Anything with a position."""
+
+    @property
+    def latitude(self) -> float: ...  # noqa: D102
+
+    @property
+    def longitude(self) -> float: ...  # noqa: D102
+
+
+def metres_between(start: Place, end: Place) -> float:
+    """Return the straight distance, which is accurate enough within a city."""
+    north = end.latitude - start.latitude
+    east = (end.longitude - start.longitude) * math.cos(math.radians(start.latitude))
+    return math.hypot(north, east) * METRES_PER_DEGREE
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Stop:
     """A named stop, which can have several stop IDs."""
@@ -49,11 +66,7 @@ class Stop:
 
     def is_near(self, place: RouteStop) -> bool:
         """Return whether a place is close enough to be part of this stop."""
-        north = place.latitude - self.latitude
-        east = (place.longitude - self.longitude) * math.cos(
-            math.radians(self.latitude)
-        )
-        return math.hypot(north, east) * METRES_PER_DEGREE <= SAME_STOP_METRES
+        return metres_between(self, place) <= SAME_STOP_METRES
 
     def includes(self, place: RouteStop) -> bool:
         """Return whether a stop on a route is this one.
@@ -80,6 +93,14 @@ class RouteStop:
 
 
 type Route = tuple[RouteStop, ...]
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class RouteList:
+    """The stops and the route number of every journey."""
+
+    stops: Mapping[str, Route]
+    numbers: Mapping[str, str]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -138,6 +159,7 @@ class BusPosition:
     fixed_at: datetime
     trip_id: str | None
     low_floor: bool
+    plate: str | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -210,8 +232,12 @@ class ReclaimClient:
 
     async def routes(self) -> Mapping[str, Route]:
         """Return the stops of every journey, in order."""
+        return (await self.route_list()).stops
+
+    async def route_list(self) -> RouteList:
+        """Return every journey that MTC runs."""
         return await self._get_shared(
-            f"{MAPS_URL}/data/route_stops.json", {}, _routes, ROUTES_SHARED_FOR
+            f"{MAPS_URL}/data/route_stops.json", {}, _route_list, ROUTES_SHARED_FOR
         )
 
     async def destinations_from(self, stop: Stop) -> list[str]:
@@ -362,6 +388,7 @@ def _positions(data: Mapping[str, Any], now: datetime) -> dict[str, BusPosition]
             fixed_at=now - timedelta(seconds=bus["fix_age_s"]),
             trip_id=bus.get("trip_id"),
             low_floor=bus.get("low_floor", False),
+            plate=bus.get("plate"),
         )
         for bus in data["buses"]
     }
@@ -378,12 +405,13 @@ def _fleet_positions(data: Mapping[str, Any]) -> dict[str, BusPosition]:
             trip_id=bus.get("trip", {}).get("tripId"),
             low_floor=bus["vehicle"].get("wheelchairAccessible")
             == "WHEELCHAIR_ACCESSIBLE",
+            plate=bus["vehicle"].get("licensePlate"),
         )
         for bus in buses
     }
 
 
-def _routes(data: Mapping[str, Any]) -> dict[str, Route]:
+def _route_list(data: Mapping[str, Any]) -> RouteList:
     # The same stops appear on many routes, so keep one copy of each.
     places: dict[str, RouteStop] = {}
     for route in data.values():
@@ -391,10 +419,13 @@ def _routes(data: Mapping[str, Any]) -> dict[str, Route]:
             places.setdefault(
                 stop_id, RouteStop(name=name, latitude=latitude, longitude=longitude)
             )
-    return {
-        journey: tuple(places[stop[0]] for stop in route["d"][0]["s"])
-        for journey, route in data.items()
-    }
+    return RouteList(
+        stops={
+            journey: tuple(places[stop[0]] for stop in route["d"][0]["s"])
+            for journey, route in data.items()
+        },
+        numbers={journey: route["sn"] for journey, route in data.items()},
+    )
 
 
 def _destinations(routes: Mapping[str, Route], stop: Stop) -> list[str]:

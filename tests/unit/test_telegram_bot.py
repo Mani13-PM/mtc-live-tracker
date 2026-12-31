@@ -283,6 +283,61 @@ async def test_go_offers_only_trips_that_exist(rider: Rider) -> None:
     assert (await rider.press("SM3>G1"))["text"] == text.NO_DIRECT_BUS
 
 
+async def test_bus_shows_where_a_route_is(rider: Rider) -> None:
+    """Buses are grouped by where they go, and silent ones are left out."""
+    rider.reclaim.routes = {"100": [GUINDY, PERIYAR_NAGAR], "200": [ADYAR]}
+    rider.reclaim.fleet = [
+        *position_reply("T0001", lat=13.0092, lon=80.2110)["buses"],
+        *position_reply("T0002", trip_id="new-200-1", lat=13.08, lon=80.28)["buses"],
+        *position_reply("T0003", trip_id="200-1", fix_age_s=700)["buses"],
+        *position_reply("T0004", trip_id="999-1")["buses"],
+    ]
+
+    reply = await rider.send("/bus 42")
+
+    assert reply["text"] == (
+        "<b>Route 42</b>\n\n"
+        "To <b>Periyar Nagar B.T.</b>\n"
+        "• Near Guindy, 2 min ago, TN00XX0001\n\n"
+        "To <b>Adyar B.T.</b>\n"
+        "• Near Broadway, 2 min ago, TN00XX0001\n\n"
+        "Updated at 06:47. Times and speeds are estimates.\n"
+        "Live bus data: MTC, via reclaim.city"
+    )
+    assert buttons(reply) == [("Refresh", "bus:42")]
+
+    rider.now += timedelta(minutes=3)
+    rider.reclaim.feed_updated_at = rider.now
+    assert "Updated at 06:50" in (await rider.press("bus:42"))["text"]
+
+
+async def test_bus_counts_those_it_leaves_out(rider: Rider) -> None:
+    """A busy route still fits in one message."""
+    rider.reclaim.fleet = [
+        bus for n in range(7) for bus in position_reply(f"T{n}")["buses"]
+    ]
+
+    lines = (await rider.send("/bus 42"))["text"].splitlines()
+
+    assert len([line for line in lines if line.startswith("•")]) == 5
+    assert "and 2 more further back" in lines
+
+
+async def test_bus_explains_problems(rider: Rider) -> None:
+    """A wrong number suggests the closest ones, and an outage says so."""
+    rider.reclaim.routes = {"1": [], "2": [], "3": [], "4": []}
+    rider.reclaim.numbers = {"1": "105", "2": "51CT", "3": "5C"}
+    assert "Do you mean 5C, 51CT, 105?" in (await rider.send("/bus 5"))["text"]
+    assert (await rider.send("/bus <x"))["text"].endswith("&lt;X that I know of.")
+    rider.reclaim.fleet = []
+    assert "No live buses right now." in (await rider.send("/bus 42"))["text"]
+    rider.now += timedelta(minutes=6)
+    assert (await rider.press("bus:42"))["text"] == text.DOWN
+    rider.now += timedelta(minutes=3)
+    rider.reclaim.failing = {"vehicle_positions.json"}
+    assert (await rider.press("bus:42"))["text"] == text.FAILED
+
+
 async def test_people_at_one_stop_share_an_answer(rider: Rider) -> None:
     """A busy stop does not use up the request limit."""
     await rider.send("/stop Broadway")
@@ -302,6 +357,7 @@ async def test_people_at_one_stop_share_an_answer(rider: Rider) -> None:
         ("/stop", text.NO_NAME),
         ("/stop Brodway", text.NO_MATCH),
         ("/go Broadway", text.NO_TRIP),
+        ("/bus", text.NO_ROUTE),
         ("/go Brodway to Guindy", text.NO_MATCH),
     ],
 )
