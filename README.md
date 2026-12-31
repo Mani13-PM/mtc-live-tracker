@@ -102,6 +102,19 @@ You get one alert for each bus, as a notification in Home Assistant. To get it o
 
 Arrival times are estimates, so allow a few extra minutes to reach the stop.
 
+### Get the alert on Telegram
+
+This uses Home Assistant's own [Telegram bot](https://www.home-assistant.io/integrations/telegram_bot/) integration and a bot that belongs to you.
+
+1. In Telegram, open [@BotFather](https://t.me/BotFather), send `/newbot` and follow its steps. It gives you a token and a link to your bot. The token works like a password, so don't share it.
+2. Open the link to your bot and send it `/start`. Bots cannot write to you first.
+3. Send any message to [@id_bot](https://t.me/id_bot). Note the number after **ID**, which is your chat ID.
+4. In Home Assistant, go to **Settings** > **Devices & services** > **Add integration** and choose **Telegram bot**. Set **Platform** to **Broadcast**, which only sends messages, and enter the token.
+5. On the Telegram bot page, select the three dots next to your bot, then **Add allowed chat ID**, and enter your chat ID.
+6. Open your **MTC bus is close** alert. Under **What to do**, add the action **Send a notification message**, choose your Telegram chat as the target, and enter `{{ message }}` as the message.
+
+Keep the notification that is already under **What to do** if you want both, or delete it. Telegram receives the text of each alert, which includes the name of your stop.
+
 ## More automations
 
 To use one of these, create an empty automation, select the three dots, then **Edit in YAML**. Replace `velachery` with the name in your own entities.
@@ -142,7 +155,7 @@ actions:
 
 - **Arrival times are estimates.** In a check on one morning, 85% of buses expected in 10 minutes came within 3 minutes of that time. At 20 minutes, it was 80%. Other days and stops can differ.
 - **Speeds are estimates.** They are averages over the last few minutes, not live readings.
-- **Phone alerts are not tested yet.** The alert inside Home Assistant has worked in a real trial.
+- **Phone alerts are not tested on a real phone yet.** The alert inside Home Assistant has worked in a real trial. The Telegram alert has only been tested with a simulated Telegram server. If you use either on your phone, please [tell us how it went](https://github.com/Mani13-PM/mtc-live-tracker/issues).
 - **Running for several days is not tested yet.** If it stops updating, please [open an issue](https://github.com/Mani13-PM/mtc-live-tracker/issues).
 
 ## If something looks wrong
