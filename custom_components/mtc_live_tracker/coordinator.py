@@ -30,6 +30,7 @@ from .reclaim import (
     Stop,
     journey_of,
 )
+from .speed import SpeedEstimator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -64,6 +65,7 @@ class MtcCoordinator(DataUpdateCoordinator[Board | None]):
         )
         self._client = client
         self._destinations = tuple(entry.options.get(CONF_DESTINATIONS, ()))
+        self._speeds = SpeedEstimator()
         self._known: Mapping[str, BusPosition] = {}
         self._route_list: Mapping[str, Route] = {}
         self._stop = Stop(
@@ -105,6 +107,7 @@ class MtcCoordinator(DataUpdateCoordinator[Board | None]):
         with suppress(ReclaimError):
             self._route_list = await self._client.routes()
         positions = await _or_empty(self._client.positions_near(self._stop))
+        self._speeds.update(positions)
         has_fleet = False
         looked_up: dict[str, BusPosition] = {}
         found: list[NextBus] = []
@@ -112,6 +115,7 @@ class MtcCoordinator(DataUpdateCoordinator[Board | None]):
             number = bus.fleet_number
             if number not in positions and not has_fleet:
                 fleet = await _or_empty(self._client.fleet_positions())
+                self._speeds.update(fleet)
                 positions = {**fleet, **positions}
                 has_fleet = True
             position = positions.get(number) or self._known.get(number)
@@ -121,7 +125,14 @@ class MtcCoordinator(DataUpdateCoordinator[Board | None]):
             if not self._is_wanted(route):
                 continue
             end = route[-1] if route else None
-            found.append(NextBus(bus=bus, position=position, end=end))
+            found.append(
+                NextBus(
+                    bus=bus,
+                    position=position,
+                    end=end,
+                    speed_kmh=self._speeds.speed_of(number),
+                )
+            )
             if len(found) == SLOTS:
                 break
         self._known = looked_up

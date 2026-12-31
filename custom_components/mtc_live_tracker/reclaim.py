@@ -96,6 +96,9 @@ class LiveBus:
     arrives_at: datetime
     minutes: int
     delay_minutes: int | None
+    service: str = ""
+    electric: bool = False
+    ac: bool = False
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -124,6 +127,7 @@ class BusPosition:
     longitude: float
     fixed_at: datetime
     trip_id: str | None
+    low_floor: bool
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -297,6 +301,9 @@ def _departures(
             arrives_at=_nearest(bus["at"], now),
             minutes=bus["in_min"],
             delay_minutes=bus.get("delay_min"),
+            service=bus.get("service", ""),
+            electric=bus.get("electric", False),
+            ac=bus.get("ac", False),
         )
         for bus in data["live"]["buses"]
         if bus["stop_id"] in stop.stop_ids
@@ -336,6 +343,7 @@ def _positions(data: Mapping[str, Any], now: datetime) -> dict[str, BusPosition]
             longitude=bus["lon"],
             fixed_at=now - timedelta(seconds=bus["fix_age_s"]),
             trip_id=bus.get("trip_id"),
+            low_floor=bus.get("low_floor", False),
         )
         for bus in data["buses"]
     }
@@ -350,6 +358,8 @@ def _fleet_positions(data: Mapping[str, Any]) -> dict[str, BusPosition]:
             longitude=bus["position"]["longitude"],
             fixed_at=datetime.fromtimestamp(int(bus["timestamp"]), UTC),
             trip_id=bus.get("trip", {}).get("tripId"),
+            low_floor=bus["vehicle"].get("wheelchairAccessible")
+            == "WHEELCHAIR_ACCESSIBLE",
         )
         for bus in buses
     }

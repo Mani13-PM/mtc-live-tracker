@@ -30,6 +30,7 @@ def test_position_is_stale_after_ten_minutes(seconds: int, stale: bool) -> None:
         longitude=80.2,
         fixed_at=NOW - timedelta(seconds=seconds),
         trip_id=None,
+        low_floor=False,
     )
     item = NextBus(bus=BUS, position=position, end=None)
 

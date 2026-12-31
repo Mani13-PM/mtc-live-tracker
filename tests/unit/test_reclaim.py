@@ -193,7 +193,7 @@ async def test_clock_times_near_midnight_get_the_right_day(
 
 async def test_fleet_positions() -> None:
     """The whole-fleet feed gives the same details as the nearby one."""
-    buses = position_reply("T0001")["buses"]
+    buses = position_reply("T0001", low_floor=True)["buses"]
     client = make_client(
         FakeSession(FakeResponse({"buses": buses}), FakeResponse(fleet_reply(buses)))
     )

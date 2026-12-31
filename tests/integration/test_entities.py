@@ -89,6 +89,8 @@ async def test_shows_live_buses_and_leaves_spare_slots_unknown(
             "delay_minutes",
             "gps_age_minutes",
             "stale",
+            "bus_type",
+            "speed_kmh",
         )
     } == {
         "route": "42",
@@ -101,6 +103,8 @@ async def test_shows_live_buses_and_leaves_spare_slots_unknown(
         "delay_minutes": 2,
         "gps_age_minutes": 2,
         "stale": False,
+        "bus_type": "Ordinary",
+        "speed_kmh": None,
     }
 
 
@@ -235,6 +239,27 @@ async def test_location_can_be_shown_on_a_map(
     assert kind == "data:image/svg+xml"
     assert ">42</text>" in unquote(picture)
     assert not set(picture) & set(" \"'()<>")
+
+
+async def test_shows_the_type_and_speed_of_a_bus(
+    hass: HomeAssistant,
+    reclaim: FakeReclaim,
+    entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """The marker has the type's colour, and two reports give a speed."""
+    reclaim.departures = departures_reply([live_bus(service="Deluxe")])
+    reclaim.nearby = position_reply("T0001", fix_age_s=0)["buses"]
+    await set_up(hass, entry)
+
+    freezer.tick(timedelta(minutes=2))
+    reclaim.nearby = position_reply("T0001", fix_age_s=0, lat=13.106)["buses"]
+    await refresh(hass, freezer)
+
+    location = state(hass, LOCATIONS[0]).attributes
+    assert location["bus_type"] == "Deluxe"
+    assert location["speed_kmh"] == state(hass, ETAS[0]).attributes["speed_kmh"] == 13
+    assert 'fill="#e8772e"' in unquote(location["entity_picture"])
 
 
 async def test_buses_move_up_without_adding_entities(

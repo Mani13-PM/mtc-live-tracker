@@ -106,7 +106,12 @@ def fleet_reply(buses: list[dict[str, Any]]) -> dict[str, Any]:
         "entity": [
             {
                 "vehicle": {
-                    "vehicle": {"id": bus["bus"]},
+                    "vehicle": {
+                        "id": bus["bus"],
+                        "wheelchairAccessible": "WHEELCHAIR_ACCESSIBLE"
+                        if bus.get("low_floor")
+                        else "WHEELCHAIR_INACCESSIBLE",
+                    },
                     "position": {"latitude": bus["lat"], "longitude": bus["lon"]},
                     "timestamp": str(int(NOW.timestamp()) - bus["fix_age_s"]),
                     "trip": {"tripId": bus["trip_id"]},

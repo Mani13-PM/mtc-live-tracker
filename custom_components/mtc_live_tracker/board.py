@@ -6,6 +6,7 @@ This module does not depend on Home Assistant.
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from .bus_type import BusType, find_bus_type
 from .reclaim import BusPosition, FeedStatus, LiveBus, RouteStop
 
 STALE_AFTER = timedelta(minutes=10)
@@ -16,12 +17,23 @@ FEED_DOWN_AFTER = timedelta(minutes=5)
 class NextBus:
     """A bus in one of the numbered slots.
 
-    The position and the end of the trip can be unknown.
+    The position, the end of the trip and the speed can be unknown.
     """
 
     bus: LiveBus
     position: BusPosition | None
     end: RouteStop | None
+    speed_kmh: int | None = None
+
+    @property
+    def bus_type(self) -> BusType | None:
+        """Return MTC's service type, such as Deluxe."""
+        return find_bus_type(
+            self.bus.service,
+            electric=self.bus.electric,
+            ac=self.bus.ac,
+            low_floor=self.position.low_floor if self.position else None,
+        )
 
     def gps_age(self, now: datetime) -> timedelta | None:
         """Return how old the position is."""
