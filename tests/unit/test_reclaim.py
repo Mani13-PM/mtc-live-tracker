@@ -1,0 +1,326 @@
+"""Tests for the Reclaim client, using made-up buses."""
+
+import asyncio
+import json
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any, Self, cast
+
+import pytest
+from aiohttp import ClientConnectionError, ClientSession
+
+from custom_components.mtc_live_tracker.const import USER_AGENT, VERSION
+from custom_components.mtc_live_tracker.reclaim import (
+    INDIA,
+    ReclaimClient,
+    ReclaimError,
+    RequestDeferredError,
+    Stop,
+)
+
+NOW = datetime(2026, 12, 31, 6, 47, 30, tzinfo=INDIA)
+BROADWAY = Stop(
+    name="Broadway", stop_ids=("SM3", "S00426"), latitude=13.08792, longitude=80.28382
+)
+
+
+def live_bus(**changes: Any) -> dict[str, Any]:
+    """Return one live bus as Reclaim sends it."""
+    return {
+        "at": "06:55",
+        "route": "42",
+        "towards": "Periyar Nagar B.T.",
+        "stop_id": "SM3",
+        "delay_min": 2,
+        "bus": "T0001",
+        "plate": "TN00XX0001",
+        "in_min": 8,
+        **changes,
+    }
+
+
+def departures_reply(
+    buses: list[dict[str, Any]],
+    departures: list[dict[str, Any]] | None = None,
+    routes: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Return a departures reply."""
+    return {
+        "live": {"buses": buses},
+        "timetable": {"departures": departures or [], "routes": routes or []},
+    }
+
+
+class FakeResponse:
+    """A reply from the fake session."""
+
+    def __init__(
+        self, body: Any = None, status: int = 200, retry_after: str | None = None
+    ) -> None:
+        """Hold what the client will read."""
+        self.body = body
+        self.status = status
+        self.headers = {"Retry-After": retry_after} if retry_after else {}
+
+    async def __aenter__(self) -> Self:
+        """Open the reply."""
+        await asyncio.sleep(0)
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        """Close the reply."""
+
+    async def json(self) -> Any:
+        """Return the body, or fail like invalid JSON does."""
+        if isinstance(self.body, ValueError):
+            raise self.body
+        return self.body
+
+
+class FakeSession:
+    """Returns queued replies and records each request."""
+
+    def __init__(self, *replies: FakeResponse | Exception) -> None:
+        """Queue the replies."""
+        self.replies = list(replies)
+        self.requests: list[tuple[str, dict[str, Any]]] = []
+
+    def get(self, url: str, **options: Any) -> FakeResponse:
+        """Return the next reply."""
+        self.requests.append((url, options))
+        reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+
+def make_client(session: FakeSession, now: datetime = NOW) -> ReclaimClient:
+    """Return a client that uses the fake session and a fixed time."""
+    return ReclaimClient(cast(ClientSession, session), now=lambda: now)
+
+
+async def test_search_keeps_stop_ids_together_and_skips_landmarks() -> None:
+    """One place carries all its stop IDs; places without any are left out."""
+    place = {"name": "Broadway", "lat": 13.08792, "lon": 80.28382}
+    session = FakeSession(
+        FakeResponse(
+            {
+                "places": [
+                    {**place, "stop_ids": ["SM3", "S00426"]},
+                    {**place, "name": "Broadway Bus Terminus", "stop_ids": []},
+                ]
+            }
+        )
+    )
+
+    assert await make_client(session).search_stops("Broadway") == [BROADWAY]
+
+
+async def test_departures_reads_a_live_bus() -> None:
+    """Every field of a live bus is read."""
+    session = FakeSession(FakeResponse(departures_reply([live_bus()])))
+
+    (bus,) = (await make_client(session).departures(BROADWAY)).live
+
+    assert bus.fleet_number == "T0001"
+    assert bus.plate == "TN00XX0001"
+    assert bus.route == "42"
+    assert bus.destination == "Periyar Nagar B.T."
+    assert bus.stop_id == "SM3"
+    assert bus.arrives_at == datetime(2026, 12, 31, 6, 55, tzinfo=INDIA)
+    assert bus.minutes == 8
+    assert bus.delay_minutes == 2
+
+
+async def test_departures_orders_buses_and_drops_departed_and_other_stops() -> None:
+    """Only buses still coming to the chosen stop IDs are kept, soonest first."""
+    session = FakeSession(
+        FakeResponse(
+            departures_reply(
+                [
+                    live_bus(bus="LATER", in_min=20),
+                    live_bus(bus="LEFT", in_min=-1),
+                    live_bus(bus="ELSEWHERE", stop_id="S99999"),
+                    live_bus(bus="SOON", in_min=0, stop_id="S00426"),
+                ]
+            )
+        )
+    )
+
+    live = (await make_client(session).departures(BROADWAY)).live
+
+    assert [bus.fleet_number for bus in live] == ["SOON", "LATER"]
+
+
+async def test_departures_accepts_a_bus_without_plate_or_delay() -> None:
+    """Reclaim leaves out what it does not know."""
+    bus = live_bus()
+    del bus["plate"], bus["delay_min"]
+    session = FakeSession(FakeResponse(departures_reply([bus])))
+
+    (parsed,) = (await make_client(session).departures(BROADWAY)).live
+
+    assert parsed.plate is None
+    assert parsed.delay_minutes is None
+
+
+async def test_timetable_includes_routes_missing_from_the_shortened_list() -> None:
+    """A route's first departure is used when the list was cut before it."""
+    session = FakeSession(
+        FakeResponse(
+            departures_reply(
+                [],
+                departures=[
+                    {"at": "06:46", "route": "7H", "towards": "J.J. Nagar"},
+                    {"at": "06:47", "route": "17D", "towards": "K.K. Nagar"},
+                ],
+                routes=[
+                    {"first": "06:46", "route": "7H", "towards": "J.J. Nagar"},
+                    {"first": "06:47", "route": "17D", "towards": "K.K. Nagar"},
+                    {"first": "07:18", "route": "42", "towards": "Periyar Nagar"},
+                ],
+            )
+        )
+    )
+
+    scheduled = (await make_client(session).departures(BROADWAY)).scheduled
+
+    assert [(item.route, item.departs_at.strftime("%H:%M")) for item in scheduled] == [
+        ("17D", "06:47"),
+        ("42", "07:18"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("now", "clock", "expected"),
+    [
+        (
+            datetime(2026, 12, 31, 23, 50, tzinfo=INDIA),
+            "00:10",
+            datetime(2027, 1, 1, 0, 10, tzinfo=INDIA),
+        ),
+        (
+            datetime(2026, 12, 31, 23, 50, tzinfo=INDIA),
+            "24:10",
+            datetime(2027, 1, 1, 0, 10, tzinfo=INDIA),
+        ),
+        (
+            datetime(2027, 1, 1, 0, 5, tzinfo=INDIA),
+            "23:58",
+            datetime(2026, 12, 31, 23, 58, tzinfo=INDIA),
+        ),
+        (
+            datetime(2026, 12, 31, 18, 25, tzinfo=UTC),
+            "00:10",
+            datetime(2027, 1, 1, 0, 10, tzinfo=INDIA),
+        ),
+    ],
+)
+async def test_clock_times_near_midnight_get_the_right_day(
+    now: datetime, clock: str, expected: datetime
+) -> None:
+    """Clock times carry no date, so the nearest day is used."""
+    session = FakeSession(FakeResponse(departures_reply([live_bus(at=clock)])))
+
+    (bus,) = (await make_client(session, now).departures(BROADWAY)).live
+
+    assert bus.arrives_at == expected
+
+
+async def test_bus_position_turns_age_into_a_time() -> None:
+    """The time of the GPS fix is worked out from its age."""
+    bus = {
+        "bus": "T0001",
+        "lat": 13.1,
+        "lon": 80.2,
+        "fix_age_s": 90,
+        "trip_id": "TRIP-1",
+    }
+    client = make_client(FakeSession(FakeResponse({"buses": [bus]})))
+
+    position = await client.bus_position("T0001")
+
+    assert position is not None
+    assert (position.latitude, position.longitude) == (13.1, 80.2)
+    assert position.fixed_at == NOW - timedelta(seconds=90)
+    assert position.trip_id == "TRIP-1"
+
+
+async def test_unknown_bus_has_no_position() -> None:
+    """A bus Reclaim does not list gives None."""
+    client = make_client(FakeSession(FakeResponse({"buses": []})))
+
+    assert await client.bus_position("T0001") is None
+
+
+async def test_feed_status() -> None:
+    """The feed's health and last update are read."""
+    client = make_client(
+        FakeSession(FakeResponse({"ok": False, "input_time": 1798679839}))
+    )
+
+    status = await client.feed_status()
+
+    assert not status.ok
+    assert status.updated_at == datetime.fromtimestamp(1798679839, UTC)
+
+
+async def test_stops_share_answers_for_two_minutes() -> None:
+    """Simultaneous and repeated questions about one bus send one request."""
+    now = NOW
+    session = FakeSession(FakeResponse({"buses": []}), FakeResponse({"buses": []}))
+    client = ReclaimClient(cast(ClientSession, session), now=lambda: now)
+
+    await asyncio.gather(client.bus_position("T0001"), client.bus_position("T0001"))
+    now += timedelta(seconds=119)
+    await client.bus_position("T0001")
+    assert len(session.requests) == 1
+
+    now += timedelta(seconds=1)
+    await client.bus_position("T0001")
+    assert len(session.requests) == 2
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        ClientConnectionError(),
+        TimeoutError(),
+        FakeResponse(ValueError("not JSON")),
+        FakeResponse(["not", "an", "object"]),
+        FakeResponse({"unexpected": True}),
+        FakeResponse({"error": "bad stop"}, status=400),
+    ],
+)
+async def test_failures_become_reclaim_errors(reply: FakeResponse | Exception) -> None:
+    """Callers have one kind of error to handle."""
+    with pytest.raises(ReclaimError):
+        await make_client(FakeSession(reply)).departures(BROADWAY)
+
+
+@pytest.mark.parametrize("status", [429, 500, 503])
+async def test_backs_off_after_a_limit_or_server_error(status: int) -> None:
+    """The next request is not sent while waiting."""
+    session = FakeSession(FakeResponse(status=status, retry_after="30"))
+    client = make_client(session)
+
+    with pytest.raises(ReclaimError):
+        await client.departures(BROADWAY)
+    with pytest.raises(RequestDeferredError):
+        await client.departures(BROADWAY)
+
+    assert len(session.requests) == 1
+
+
+async def test_requests_name_the_project() -> None:
+    """Reclaim can tell who is calling."""
+    session = FakeSession(FakeResponse(departures_reply([])))
+    await make_client(session).departures(BROADWAY)
+
+    assert session.requests[0][1]["headers"] == {"User-Agent": USER_AGENT}
+
+
+def test_version_matches_the_manifest() -> None:
+    """The version sent to Reclaim is the released one."""
+    manifest = Path("custom_components/mtc_live_tracker/manifest.json")
+    assert json.loads(manifest.read_text(encoding="utf-8"))["version"] == VERSION

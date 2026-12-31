@@ -1,0 +1,21 @@
+name: Daily Reclaim check
+
+on:
+  schedule:
+    - cron: "30 4 * * *" # 10:00 in Chennai
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    name: Reclaim format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - run: pip install aiohttp==3.14.5 pytest==9.0.3 pytest-asyncio
+      - run: pytest tests/live
